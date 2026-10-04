@@ -1,6 +1,7 @@
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs"
 import { defineConfig } from "tsup"
 import { bundleGalleryClient } from "./src/gallery/client-bundle.ts"
+import { CLIENT_PAGES } from "./src/epixely/page.ts"
 
 /**
  * Two bundles from one config: the library (ESM + CJS with types) and the
@@ -21,6 +22,10 @@ export default defineConfig([
       mkdirSync("dist/client", { recursive: true })
       copyFileSync("src/gallery/client/gallery.css", "dist/client/gallery.css")
       writeFileSync("dist/client/gallery.js", bundleGalleryClient())
+      for (const { css, js, entry } of Object.values(CLIENT_PAGES)) {
+        copyFileSync(`src/epixely/client/${css}`, `dist/client/${css}`)
+        writeFileSync(`dist/client/${js}`, bundleGalleryClient(`src/epixely/client/${entry}`))
+      }
     },
   },
   {

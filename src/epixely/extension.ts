@@ -1,0 +1,82 @@
+import { randomBytes } from "node:crypto"
+import { readFile } from "node:fs/promises"
+import type { ServerResponse } from "node:http"
+import { galleryContentSecurityPolicy } from "../gallery/page.ts"
+import type { GalleryExtension } from "../gallery/server.ts"
+import { buildCatalog, type GameUnitFacts } from "./catalog.ts"
+import { loadEpixelyConfig } from "./config.ts"
+import { renderCatalogPage, renderIsoPage } from "./page.ts"
+import { buildIsoScene, GAME_ROUTE } from "./scene.ts"
+
+/**
+ * The fork's pages as an extension of the gallery server: `/cast` is the
+ * catalog (a card for a character, a tile for a building or an icon), `/iso`
+ * the isometric scene, `/api/cast.json` and `/api/iso.json` their data, and
+ * `/iso/game/<name>` a sheet of the game. Everything is rebuilt on each page
+ * load, as the gallery's snapshot is, and only the files the last scene
+ * names are ever read. Null when the project has no `epixely.json`, so the
+ * gallery of any other project is unchanged.
+ */
+export function createEpixelyExtension(manifestPath: string): GalleryExtension | null {
+  if (!loadEpixelyConfig(manifestPath)) return null
+  let files: ReadonlyMap<string, string> = new Map()
+  const json = (res: ServerResponse, value: unknown) => {
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" })
+    res.end(JSON.stringify(value))
+  }
+  const html = (res: ServerResponse, render: (nonce: string) => string) => {
+    const nonce = randomBytes(16).toString("base64")
+    res.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": galleryContentSecurityPolicy(nonce),
+    })
+    res.end(render(nonce))
+  }
+  return {
+    links: [{ href: "/cast", label: "Каталог" }, { href: "/iso", label: "Изометрия" }],
+    async handle(req, res, url, gallery) {
+      const page = /^\/(?:api\/)?(iso|cast)(?:\.json)?$/.exec(url.pathname)?.[1]
+      if (page) {
+        // Read again each time: the settings and the game's data may have changed since the server started.
+        const config = loadEpixelyConfig(manifestPath)
+        if (!config) return false
+        const { snapshot } = await gallery.load()
+        const build = buildIsoScene(config, snapshot)
+        files = build.files
+        const asJson = url.pathname.startsWith("/api/")
+        if (page === "iso") {
+          if (asJson) json(res, build.scene)
+          else html(res, (nonce) => renderIsoPage(build.scene, snapshot.project?.name ?? "pixelkiln", nonce))
+          return true
+        }
+        const game = new Map<string, GameUnitFacts>(
+          build.scene.units.map((u) => [u.id, { name: u.name, animations: u.sheet.meta.anims.map((a) => a.name) }]),
+        )
+        const catalog = buildCatalog(snapshot, config.units, game)
+        if (asJson) json(res, catalog)
+        else html(res, (nonce) => renderCatalogPage(catalog, nonce))
+        return true
+      }
+      if (url.pathname.startsWith(GAME_ROUTE)) {
+        const file = files.get(url.pathname.slice(GAME_ROUTE.length))
+        let bytes: Buffer | undefined
+        try {
+          if (file) bytes = await readFile(file)
+        } catch {
+          // Falls through to the 404 below: the sheet was removed since the scene was built.
+        }
+        if (!bytes) {
+          res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" })
+          res.end("no such sheet of the game; reload the scene")
+          return true
+        }
+        res.writeHead(200, { "Content-Type": "image/png", "Content-Length": bytes.length, "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" })
+        res.end(req.method === "HEAD" ? undefined : bytes)
+        return true
+      }
+      return false
+    },
+  }
+}

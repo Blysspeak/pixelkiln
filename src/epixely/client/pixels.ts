@@ -1,0 +1,74 @@
+import { PLAYERS, recolor } from "../recolor.ts"
+
+/**
+ * Pictures of the scene in a player's colour. A picture is loaded once and
+ * kept as plain pixels; each colour asked for is painted from those once and
+ * kept as a canvas, so a crowd of a hundred draws from a handful of them.
+ */
+interface Base {
+  width: number
+  height: number
+  pixels: ImageData
+  /** One past the lowest row with anything in it: where a figure's feet are. */
+  floor: number
+}
+
+const bases = new Map<string, Base | null>()
+const painted = new Map<string, HTMLCanvasElement>()
+let onLoad = () => {}
+
+/** Called whenever a picture finishes loading, so a still scene redraws. */
+export function whenLoaded(fn: () => void): void {
+  onLoad = fn
+}
+
+function floorOf(pixels: ImageData): number {
+  for (let y = pixels.height - 1; y >= 0; y--) {
+    for (let x = 0; x < pixels.width; x++) {
+      if (pixels.data[(y * pixels.width + x) * 4 + 3]) return y + 1
+    }
+  }
+  return pixels.height
+}
+
+function base(url: string): Base | null {
+  const known = bases.get(url)
+  if (known !== undefined) return known
+  bases.set(url, null)
+  const img = new Image()
+  img.onload = () => {
+    const canvas = document.createElement("canvas")
+    canvas.width = img.naturalWidth
+    canvas.height = img.naturalHeight
+    const ctx = canvas.getContext("2d", { willReadFrequently: true })!
+    ctx.drawImage(img, 0, 0)
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    bases.set(url, { width: canvas.width, height: canvas.height, pixels, floor: floorOf(pixels) })
+    onLoad()
+  }
+  img.src = url
+  return null
+}
+
+/** The picture at `url` in the colour of player `color`; undefined until it has loaded. */
+export function tinted(url: string, color: number): HTMLCanvasElement | undefined {
+  const key = color + "|" + url
+  const done = painted.get(key)
+  if (done) return done
+  const from = base(url)
+  if (!from) return undefined
+  const canvas = document.createElement("canvas")
+  canvas.width = from.width
+  canvas.height = from.height
+  const pixels = new ImageData(new Uint8ClampedArray(from.pixels.data), from.width, from.height)
+  recolor(pixels.data, PLAYERS[color]!.tones)
+  canvas.getContext("2d")!.putImageData(pixels, 0, 0)
+  painted.set(key, canvas)
+  return canvas
+}
+
+/** Where the feet are in the picture at `url`: the middle of its lowest row; undefined until it has loaded. */
+export function feetOf(url: string): { x: number; y: number } | undefined {
+  const from = base(url)
+  return from ? { x: from.width / 2, y: from.floor } : undefined
+}

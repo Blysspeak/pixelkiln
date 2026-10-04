@@ -26,7 +26,7 @@
     "build": "tsup",
     "prepack": "npm run build",
     "release": "semantic-release",
-    "typecheck": "tsc --noEmit && tsc -p src/gallery/client/src/tsconfig.json",
+    "typecheck": "tsc --noEmit && tsc -p src/gallery/client/src/tsconfig.json && tsc -p src/epixely/client/tsconfig.json",
     "test": "vitest run",
     "test:docs": "node scripts/check-docs.mjs",
     "test:release": "node scripts/check-release.mjs",

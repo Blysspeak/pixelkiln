@@ -1,0 +1,91 @@
+import { existsSync, readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { bundleGalleryClient } from "../gallery/client-bundle.ts"
+import type { Catalog } from "./catalog.ts"
+import type { IsoScene } from "./scene.ts"
+
+/**
+ * The fork's own pages: the catalog and the isometric scene. Like the
+ * gallery's, each is one document with its stylesheet and script inlined
+ * under a nonce: `dist/` carries the scripts prebuilt in `client/`, a source
+ * checkout bundles them on first use. The data is embedded the way the
+ * gallery embeds its snapshot.
+ */
+const CLIENT_DIR = new URL("./client/", import.meta.url)
+/** Each page's stylesheet, its prebuilt script in `dist/client/`, and the entry that script is bundled from. */
+export const CLIENT_PAGES = {
+  iso: { css: "iso.css", js: "iso.js", entry: "main.ts" },
+  catalog: { css: "catalog.css", js: "catalog.js", entry: "catalog.ts" },
+} as const
+const loaded = new Map<string, { css: string; js: string }>()
+
+function clientAssets(page: keyof typeof CLIENT_PAGES): { css: string; js: string } {
+  let assets = loaded.get(page)
+  if (!assets) {
+    const { css, js, entry } = CLIENT_PAGES[page]
+    const prebuilt = new URL(js, CLIENT_DIR)
+    assets = {
+      css: readFileSync(new URL(css, CLIENT_DIR), "utf8"),
+      js: existsSync(prebuilt) ? readFileSync(prebuilt, "utf8") : bundleGalleryClient(fileURLToPath(new URL(entry, CLIENT_DIR))),
+    }
+    loaded.set(page, assets)
+  }
+  return assets
+}
+
+const embed = (value: unknown) => JSON.stringify(value).replace(/<\//g, "<\\/").replace(/<!--/g, "<\\u0021--")
+
+function documentOf(page: keyof typeof CLIENT_PAGES, title: string, nonce: string, body: string, data: string): string {
+  const { css, js } = clientAssets(page)
+  const n = ` nonce="${escapeHtml(nonce)}"`
+  return `<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(title)}</title>
+<link rel="icon" href="data:,">
+<style${n}>
+${css}</style>
+</head>
+<body>
+${body}
+<script${n}>
+${data}
+${js}</script>
+</body>
+</html>`
+}
+
+export function renderIsoPage(scene: IsoScene, project: string, nonce: string): string {
+  return documentOf("iso", `${project} | изометрия`, nonce, `<header>
+  <a href="/cast">← Каталог</a>
+  <a href="/">Галерея</a>
+  <h1>Изометрия</h1>
+  <div class="group"><span>приближение</span><div class="seg" id="zoom"></div></div>
+  <div class="group"><span>пиксель фигуры</span><div class="seg" id="size"></div></div>
+  <div class="group"><span>цвет игрока</span><div class="seg" id="color"></div></div>
+  <div class="group"><span>фигур</span><div class="seg" id="count"></div></div>
+  <label class="check"><input id="old" type="checkbox"> нынешние юниты рядом</label>
+  <div class="group"><span>персонажи</span><div class="seg" id="cast"></div></div>
+  <div class="hint">Клик — все идут туда. Правая кнопка — тащить землю, колесо — приближение. В ряд стоят пары: новый рисунок и нынешний юнит игры («сейчас»).</div>
+  <div id="problems" hidden></div>
+</header>
+<canvas id="scene"></canvas>`, `const SCENE = ${embed(scene)};`)
+}
+
+export function renderCatalogPage(catalog: Catalog, nonce: string): string {
+  return documentOf("catalog", `${catalog.project} | каталог`, nonce, `<div class="top">
+  <h1>Каталог</h1>
+  <a href="/iso">Изометрия</a>
+  <a href="/">Галерея</a>
+  <input id="q" type="search" placeholder="Поиск: имя, анимация, стиль" autocomplete="off">
+  <div id="chips"></div>
+  <span class="grow"></span>
+  <span class="legend">⇋ отражение · штриховка — рисунка нет · анимации играют под указателем</span>
+</div>
+<main id="root"></main>`, `const CATALOG = ${embed(catalog)};`)
+}
+
+const escapeHtml = (s: string) =>
+  s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!)

@@ -1,0 +1,372 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { request } from "node:http"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { buildCatalog } from "../src/epixely/catalog.ts"
+import { makeActor, makeRng, onScreen, sendAll, stepActor } from "../src/epixely/client/sim.ts"
+import { loadEpixelyConfig } from "../src/epixely/config.ts"
+import { createEpixelyExtension } from "../src/epixely/extension.ts"
+import { drawnOrMirrored, headingOf, nearest, poseOf, type Dir } from "../src/epixely/facing.ts"
+import { formatSheetIni, parseIni, parseSheetIni, splitAnimName } from "../src/epixely/ini.ts"
+import { KEY_TONES, markTone, PLAYERS, recolor } from "../src/epixely/recolor.ts"
+import { buildIsoScene, loopNameOf, sceneCharacters } from "../src/epixely/scene.ts"
+import { serveGallery } from "../src/gallery/server.ts"
+import type { GalleryItem, GallerySnapshot } from "../src/gallery/snapshot.ts"
+import { encodeRgbaPng } from "../src/png.ts"
+
+const FOUR: Dir[] = ["south", "east", "north", "west"]
+const EIGHT: Dir[] = ["south", "south-east", "east", "north-east", "north", "north-west", "west", "south-west"]
+
+describe("the facing of a figure by its step on the screen", () => {
+  it("picks the nearest of eight directions", () => {
+    expect(headingOf(1, 0, true, "south")).toBe("east")
+    expect(headingOf(1, 1, true, "south")).toBe("south-east")
+    expect(headingOf(0, 1, true, "north")).toBe("south")
+    expect(headingOf(-1, 1, true, "south")).toBe("south-west")
+    expect(headingOf(-1, 0, true, "south")).toBe("west")
+    expect(headingOf(-1, -1, true, "south")).toBe("north-west")
+    expect(headingOf(0, -1, true, "south")).toBe("north")
+    expect(headingOf(1, -1, true, "south")).toBe("north-east")
+    expect(headingOf(10, 3, true, "south")).toBe("east")
+  })
+
+  it("follows the game's rule for four: a near-diagonal step keeps the heading", () => {
+    expect(headingOf(5, 1, false, "south")).toBe("east")
+    expect(headingOf(-5, 1, false, "south")).toBe("west")
+    expect(headingOf(1, 5, false, "east")).toBe("south")
+    expect(headingOf(1, -5, false, "east")).toBe("north")
+    expect(headingOf(4, 4, false, "north")).toBe("north")
+    expect(headingOf(0, 0, false, "west")).toBe("west")
+  })
+
+  it("draws west as east flipped when west is not drawn", () => {
+    expect(drawnOrMirrored("west", ["south", "east", "north"])).toEqual({ dir: "east", flip: true })
+    expect(drawnOrMirrored("west", FOUR)).toEqual({ dir: "west", flip: false })
+    expect(drawnOrMirrored("south-west", ["south", "south-east", "east", "north-east", "north"])).toEqual({ dir: "south-east", flip: true })
+    expect(drawnOrMirrored("north", ["south"])).toBeNull()
+  })
+
+  it("falls back to the nearest drawn direction, a mirror counting as drawn", () => {
+    expect(nearest("south-east", FOUR).dir).toMatch(/^(south|east)$/)
+    expect(nearest("north-west", ["south", "east"])).toEqual({ dir: "east", flip: true })
+    expect(nearest("north", [])).toEqual({ dir: "south", flip: false })
+  })
+
+  it("plays a loop where it is drawn or mirrored and stands in a rotation elsewhere", () => {
+    // Four rotations and a walk drawn to the east only.
+    expect(poseOf(5, 0, FOUR, ["east"], "south")).toEqual({ dir: "east", flip: false, heading: "east", animated: true })
+    expect(poseOf(-5, 0, FOUR, ["east"], "south")).toEqual({ dir: "east", flip: true, heading: "west", animated: true })
+    expect(poseOf(0, 5, FOUR, ["east"], "east")).toEqual({ dir: "south", flip: false, heading: "south", animated: false })
+    // Eight rotations, loops in five: the three others are the flips.
+    const five: Dir[] = ["south", "south-east", "east", "north-east", "north"]
+    expect(poseOf(-3, -3, EIGHT, five, "south")).toEqual({ dir: "north-east", flip: true, heading: "north-west", animated: true })
+    expect(poseOf(0, 0, EIGHT, [], "north-east")).toEqual({ dir: "north-east", flip: false, heading: "north-east", animated: false })
+  })
+
+  it("turns a step in tiles into its look on a 2:1 diamond", () => {
+    expect(onScreen(1, 0)).toEqual([2, 1])
+    expect(onScreen(1, 1)).toEqual([0, 2])
+    expect(onScreen(1, -1)).toEqual([4, 0])
+  })
+})
+
+describe("the player's colour", () => {
+  const blue = PLAYERS[5]!.tones
+
+  it("reads the magenta mark by hue and sorts it into three tones", () => {
+    expect(markTone(0xf6, 0x0b, 0x5e)).toBe(2) // The worker's band.
+    expect(markTone(0x6e, 0x0b, 0x29)).toBe(1) // Its shadow.
+    expect(markTone(0xfc, 0x66, 0x9b)).toBe(3) // The pale edge of the woman's belt.
+    expect(markTone(0xd3, 0x1e, 0xae)).toBe(2) // The eight-direction trial, a purpler mark.
+    expect(markTone(0x9c, 0x6f, 0x53)).toBe(0) // Skin.
+    expect(markTone(0x85, 0x41, 0x39)).toBe(0) // Meat red of the game's palette.
+    expect(markTone(0x78, 0x54, 0x80)).toBe(0) // Berries purple.
+  })
+
+  it("repaints the mark and the game's key tones, and nothing else", () => {
+    const px = new Uint8Array([
+      0xf6, 0x0b, 0x5e, 255, // mark, main
+      0xb6, 0x20, 0x2b, 255, // key shadow
+      0xf9, 0xa8, 0x95, 255, // key light
+      0x9c, 0x6f, 0x53, 255, // skin
+      0xf6, 0x0b, 0x5e, 0, // clear
+    ])
+    expect(recolor(px, blue)).toBe(3)
+    expect([...px.subarray(0, 3)]).toEqual([...blue.main])
+    expect([...px.subarray(4, 7)]).toEqual([...blue.shadow])
+    expect([...px.subarray(8, 11)]).toEqual([...blue.light])
+    expect([...px.subarray(12, 16)]).toEqual([0x9c, 0x6f, 0x53, 255])
+    expect([...px.subarray(16, 20)]).toEqual([0xf6, 0x0b, 0x5e, 0])
+  })
+
+  it("turns a mark into the key tones the game swaps", () => {
+    const px = new Uint8Array([0x6e, 0x0b, 0x29, 255, 0xf6, 0x0b, 0x5e, 255])
+    recolor(px, KEY_TONES)
+    expect([...px]).toEqual([0xb6, 0x20, 0x2b, 255, 0xff, 0x70, 0x5c, 255])
+  })
+})
+
+const WORKER_INI = `[sheet]
+cell_w = 48
+cell_h = 48
+anchor_x = 24
+anchor_y = 44
+columns = 4
+# How big an art pixel is drawn.
+scale = 0.75
+
+# name = row frames fps
+[animations]
+idle_s = 0 2 2
+walk_e = 1 4 8
+`
+
+describe("a sheet of the game", () => {
+  it("reads the cell, the anchor, the scale and the rows", () => {
+    const meta = parseSheetIni(WORKER_INI)
+    expect(meta).toMatchObject({ cellW: 48, cellH: 48, anchorX: 24, anchorY: 44, columns: 4, scale: 0.75 })
+    expect(meta.anims).toEqual([
+      { name: "idle_s", row: 0, frames: 2, fps: 2 },
+      { name: "walk_e", row: 1, frames: 4, fps: 8 },
+    ])
+    expect(parseSheetIni("[sheet]\ncell_w=24\ncell_h=24\ncolumns=4\n[animations]\nidle = 0 2 2\n").scale).toBe(1)
+  })
+
+  it("refuses what the game would draw a placeholder for", () => {
+    expect(() => parseSheetIni("[sheet]\ncell_w = 24\n")).toThrow(/\[sheet\] and \[animations\]/)
+    expect(() => parseSheetIni("[sheet]\ncell_w=24\ncell_h=24\ncolumns=2\n[animations]\nwalk = 0 4 8\n")).toThrow(/walk/)
+    expect(() => parseSheetIni("[sheet]\ncell_w=24\ncell_h=24\ncolumns=2\nscale=9\n[animations]\n")).toThrow(/scale/)
+  })
+
+  it("splits a row's name into the animation and its direction", () => {
+    expect(splitAnimName("walk_e")).toEqual({ anim: "walk", dir: "east" })
+    expect(splitAnimName("walk_ne")).toEqual({ anim: "walk", dir: "north-east" })
+    expect(splitAnimName("walk")).toEqual({ anim: "walk", dir: null })
+    expect(splitAnimName("chips_wood")).toEqual({ anim: "chips_wood", dir: null })
+  })
+
+  it("writes a sidecar it reads back the same", () => {
+    const meta = parseSheetIni(WORKER_INI)
+    expect(parseSheetIni(formatSheetIni(meta))).toEqual(meta)
+  })
+
+  it("reads a unit's own file", () => {
+    expect(parseIni("# Рабочий\n[unit]\nid = worker\nname = Рабочий\nspeed = 2.25\n").unit).toEqual({ id: "worker", name: "Рабочий", speed: "2.25" })
+  })
+})
+
+describe("the walkers of the scene", () => {
+  const bounds = { x0: 2, y0: 2, x1: 10, y1: 10 }
+
+  it("walk to their target at their speed, rest, and stay on the meadow", () => {
+    const rnd = makeRng(1)
+    const a = makeActor(0, 2, bounds, rnd)
+    a.wait = 0
+    a.x = 2
+    a.y = 2
+    a.tx = 6
+    a.ty = 2
+    stepActor(a, 0.5, bounds, rnd)
+    expect(a.x).toBeCloseTo(3)
+    expect(a.moving).toBe(true)
+    expect([a.sx, a.sy]).toEqual(onScreen(4, 0))
+    for (let i = 0; i < 2000; i++) {
+      stepActor(a, 0.05, bounds, rnd)
+      expect(a.x).toBeGreaterThanOrEqual(2)
+      expect(a.x).toBeLessThanOrEqual(10)
+    }
+  })
+
+  it("all go where the click was, kept inside the meadow", () => {
+    const rnd = makeRng(2)
+    const crowd = Array.from({ length: 100 }, () => makeActor(0, 2, bounds, rnd))
+    sendAll(crowd, 50, 5, bounds, rnd)
+    for (const a of crowd) {
+      expect(a.wait).toBe(0)
+      expect(a.tx).toBe(10)
+      expect(a.ty).toBeGreaterThanOrEqual(2)
+      expect(a.ty).toBeLessThanOrEqual(10)
+    }
+  })
+})
+
+const output = (role: string, url: string) => ({ role, url, mediaType: "image/png" })
+const item = (over: Record<string, unknown>): GalleryItem =>
+  ({ project: null, state: "ok", reason: null, width: 48, height: 48, fps: null, mirrorOfKey: null, character: null, outputs: [], ...over }) as unknown as GalleryItem
+const base = (assetId: string, dirs: Dir[], styleId = "units") =>
+  item({
+    key: `${styleId}/${assetId}`, styleId, assetId,
+    character: { kind: "base", parentKey: null, directions: dirs.length, direction: null },
+    outputs: dirs.map((d) => output(d, `/media/${assetId}-${d}`)),
+  })
+const loop = (assetId: string, of: string, dir: Dir, over: Record<string, unknown> = {}) =>
+  item({
+    key: `units/${assetId}`, styleId: "units", assetId, fps: 8,
+    character: { kind: "animation", parentKey: `units/${of}`, directions: 8, direction: dir },
+    outputs: [0, 1, 2, 3].map((n) => output(`frame-0${n}`, `/media/${assetId}-${n}`)),
+    ...over,
+  })
+const snapshotOf = (items: GalleryItem[]): GallerySnapshot =>
+  ({
+    project: { name: "art" },
+    styles: [{ id: "units", outDir: "units" }, { id: "buildings2", outDir: "buildings" }, { id: "icons", outDir: "icons" }, { id: "misc", outDir: "misc" }],
+    items,
+  }) as unknown as GallerySnapshot
+
+describe("the catalog", () => {
+  const snapshot = snapshotOf([
+    base("worker", FOUR),
+    loop("worker.walk.east", "worker", "east"),
+    loop("worker.walk.south", "worker", "south", { state: "missing", outputs: [] }),
+    base("hunter", EIGHT),
+    loop("hunter.walk.east", "hunter", "east"),
+    loop("hunter.walk.west", "hunter", "west", { mirrorOfKey: "units/hunter.walk.east" }),
+    loop("hunter.walk.north-east", "hunter", "north-east"),
+    item({ key: "units/clubman", styleId: "units", assetId: "clubman", state: "missing", character: { kind: "base", parentKey: null, directions: 4, direction: null } }),
+    item({ key: "buildings2/storehouse_era2", styleId: "buildings2", assetId: "storehouse_era2", outputs: [output("", "/media/store")] }),
+    item({ key: "icons/icon_clubman", styleId: "icons", assetId: "icon_clubman", outputs: [output("", "/media/icon")] }),
+    item({ key: "misc/thing", styleId: "misc", assetId: "thing" }),
+  ])
+  const game = new Map([["worker", { name: "Рабочий", animations: ["idle", "walk", "carry", "attack"] }]])
+  const catalog = buildCatalog(snapshot, {}, game)
+  const card = (name: string) => catalog.cards.find((c) => c.name === name)!
+
+  it("sorts things into the owner's groups, characters first", () => {
+    expect(catalog.cards.map((c) => `${c.group}:${c.name}`)).toEqual([
+      "characters:clubman", "characters:hunter", "characters:worker",
+      "buildings:storehouse_era2", "icons:icon_clubman", "other:thing",
+    ])
+    expect(card("storehouse_era2").image).toBe("/media/store")
+    expect(card("clubman")).toMatchObject({ state: "missing", rows: [{ name: "rotations", cells: {} }] })
+  })
+
+  it("lays a character out as loops by direction, with what is missing", () => {
+    const worker = card("worker")
+    expect(worker.title).toBe("Рабочий")
+    expect(worker.dirs).toEqual(FOUR)
+    expect(worker.rows.map((r) => r.name)).toEqual(["rotations", "walk"])
+    const walk = worker.rows[1]!.cells
+    expect(walk.east).toMatchObject({ mirror: null, frames: ["/media/worker.walk.east-0", "/media/worker.walk.east-1", "/media/worker.walk.east-2", "/media/worker.walk.east-3"] })
+    expect(walk.west).toMatchObject({ mirror: "drawn", frames: walk.east!.frames })
+    expect(walk.south).toMatchObject({ frames: [], state: "missing" })
+    expect(walk.north).toBeUndefined()
+    expect(worker.lacking).toEqual(["carry", "attack"])
+  })
+
+  it("marks both kinds of mirror: a flipped file and a flip the page draws", () => {
+    const hunter = card("hunter")
+    expect(hunter.dirs).toEqual(EIGHT)
+    const walk = hunter.rows[1]!.cells
+    expect(walk.west!.mirror).toBe("file")
+    expect(walk["north-west"]).toMatchObject({ mirror: "drawn", key: "units/hunter.walk.north-east" })
+    expect(walk["south-east"]).toBeUndefined()
+    expect(Object.values(hunter.rows[0]!.cells).every((c) => c.mirror === null)).toBe(true)
+  })
+
+  it("names a loop by the last word of its asset id", () => {
+    expect(loopNameOf("worker.walk.east", "east")).toBe("walk")
+    expect(loopNameOf("worker.chop-wood.north-east", "north-east")).toBe("chop-wood")
+    expect(loopNameOf("walk", null)).toBe("walk")
+  })
+
+  it("gives the scene each base with its loops", () => {
+    const [worker, hunter] = sceneCharacters(snapshot, { units: { hunter: "worker" } }, new Set(["worker"]))
+    expect(worker).toMatchObject({ key: "units/worker", unit: "worker" })
+    expect(Object.keys(worker!.stills)).toEqual(FOUR)
+    expect(Object.keys(worker!.loops.walk!.frames)).toEqual(["east"])
+    expect(hunter!.unit).toBe("worker")
+    expect(Object.keys(hunter!.loops.walk!.frames).sort()).toEqual(["east", "north-east", "west"])
+  })
+})
+
+describe("the game's data and the pages served beside the gallery", () => {
+  let dir: string
+  let manifest: string
+  const sheetIni = (w: number, h: number, rows: string) => `[sheet]\ncell_w = ${w}\ncell_h = ${h}\nanchor_x = ${w / 2}\nanchor_y = ${h - 2}\ncolumns = 4\n[animations]\n${rows}`
+  const sheet = async (rel: string, ini: string) => {
+    const at = path.join(dir, "game/data/sprites", rel)
+    await mkdir(path.dirname(at), { recursive: true })
+    await writeFile(at + ".ini", ini)
+    await writeFile(at + ".png", encodeRgbaPng(4, 4, Buffer.alloc(64)))
+  }
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "pixelkiln-epixely-"))
+    manifest = path.join(dir, "art/pixelkiln.manifest.json")
+    await mkdir(path.join(dir, "art"), { recursive: true })
+    await mkdir(path.join(dir, "game/data/units"), { recursive: true })
+    await mkdir(path.join(dir, "game/data/buildings"), { recursive: true })
+    await writeFile(path.join(dir, "secret.txt"), "not a sheet")
+    await writeFile(path.join(dir, "game/data/units/worker.ini"), "[unit]\nid = worker\nname = Рабочий\nspeed = 2.25\n")
+    await writeFile(path.join(dir, "game/data/buildings/storehouse.ini"), "[building]\nname = Склад\nwidth = 2\nheight = 2\n")
+    await sheet("iso/terrain/grass", sheetIni(32, 16, "base = 0 4 0\n"))
+    await sheet("units/worker", sheetIni(24, 24, "idle = 0 2 2\nwalk = 1 4 8\n"))
+    await sheet("units/worker_v2", sheetIni(48, 48, "idle_s = 0 2 2\nwalk_s = 1 4 8\n"))
+    await sheet("iso/buildings/storehouse", sheetIni(64, 64, "base = 0 1 0\n"))
+  })
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  it("has no pages for a project without epixely.json", () => {
+    expect(loadEpixelyConfig(manifest)).toBeNull()
+    expect(createEpixelyExtension(manifest)).toBeNull()
+  })
+
+  it("refuses settings that do not point at the game", async () => {
+    await writeFile(path.join(dir, "art/epixely.json"), JSON.stringify({ game: "../nowhere" }))
+    expect(() => loadEpixelyConfig(manifest)).toThrow(/data\/sprites/)
+    await writeFile(path.join(dir, "art/epixely.json"), "{}")
+    expect(() => loadEpixelyConfig(manifest)).toThrow(/"game"/)
+  })
+
+  it("builds the scene from the game's own sheets and reports what is missing", async () => {
+    await writeFile(path.join(dir, "art/epixely.json"), JSON.stringify({ game: "../game", buildings: ["storehouse", "temple"] }))
+    const { scene, files } = buildIsoScene(loadEpixelyConfig(manifest)!, snapshotOf([base("worker", FOUR)]))
+    expect(scene.grass?.meta.cellW).toBe(32)
+    expect(scene.earth).toBeNull()
+    // The sheet of the new kind is this project's own export, not what a character is compared against.
+    expect(scene.units).toMatchObject([{ id: "worker", name: "Рабочий", speed: 2.25, sheet: { url: "/iso/game/units-worker.png" } }])
+    expect(scene.buildings).toMatchObject([{ id: "storehouse", name: "Склад", width: 2, height: 2 }])
+    expect(scene.characters).toMatchObject([{ key: "units/worker", unit: "worker" }])
+    expect(scene.problems.join("\n")).toMatch(/temple/)
+    expect([...files.keys()].sort()).toEqual(["iso-buildings-storehouse.png", "iso-terrain-grass.png", "units-worker.png"])
+  })
+
+  it("serves its pages and only the sheets the scene names", async () => {
+    await writeFile(path.join(dir, "art/epixely.json"), JSON.stringify({ game: "../game", buildings: ["storehouse"] }))
+    const server = await serveGallery({
+      load: async () => ({ snapshot: snapshotOf([base("worker", FOUR)]), media: new Map() }),
+      open: false,
+      extension: createEpixelyExtension(manifest)!,
+    })
+    // Asked for raw, the way a browser would never send it: `fetch` would fold the dots away.
+    const raw = (target: string) =>
+      new Promise<number>((resolve, reject) => {
+        const u = new URL(server.url)
+        request({ host: u.hostname, port: u.port, path: target }, (res) => {
+          res.resume()
+          resolve(res.statusCode ?? 0)
+        }).on("error", reject).end()
+      })
+    try {
+      const gallery = await (await fetch(server.url)).text()
+      expect(gallery).toContain('<a class="pagelink" href="/iso">Изометрия</a>')
+      expect(gallery).toContain('<a class="pagelink" href="/cast">Каталог</a>')
+      const iso = await fetch(server.url + "iso")
+      expect(iso.headers.get("content-security-policy")).toMatch(/script-src 'nonce-/)
+      expect(await iso.text()).toContain("const SCENE = ")
+      expect(await (await fetch(server.url + "cast")).text()).toContain("const CATALOG = ")
+      expect((await (await fetch(server.url + "api/cast.json")).json()).cards).toMatchObject([{ name: "worker", title: "Рабочий", group: "characters" }])
+      expect((await fetch(server.url + "iso/game/units-worker.png")).status).toBe(200)
+      expect(await raw("/iso/game/../../secret.txt")).toBe(404)
+      expect(await raw("/iso/game/..%2F..%2Fsecret.txt")).toBe(404)
+      expect(await raw("/iso/game/" + encodeURIComponent(path.join(dir, "secret.txt")))).toBe(404)
+      expect(await raw("/iso/game/units-worker_v2.png")).toBe(404)
+      expect((await fetch(server.url + "iso/game/units-worker.png", { method: "POST" })).status).toBe(405)
+    } finally {
+      await server.close()
+    }
+  })
+})

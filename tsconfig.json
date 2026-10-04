@@ -14,5 +14,5 @@
     "verbatimModuleSyntax": true
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["src/gallery/client/src"]
+  "exclude": ["src/gallery/client/src", "src/epixely/client"]
 }

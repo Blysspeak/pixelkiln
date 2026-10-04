@@ -13,7 +13,8 @@ import {
   buildWorkspaceGallerySnapshot,
   type GalleryBuild,
 } from "../../gallery/snapshot.ts"
-import { serveGallery } from "../../gallery/server.ts"
+import { serveGallery, type GalleryExtension } from "../../gallery/server.ts"
+import { createEpixelyExtension } from "../../epixely/extension.ts"
 import { createGalleryEditHandler, createGalleryPriceHandler } from "../../gallery/edit.ts"
 import { createGallerySkeletonHandlers } from "../../gallery/skeleton.ts"
 import { createGenerateHandlers, type GalleryProjectContext } from "../../gallery/generate.ts"
@@ -50,6 +51,8 @@ interface GalleryProjectAccess {
   manifestFor: (project?: string) => string | Promise<string>
   /** Loads a project fresh from disk for a generation job. */
   loadProject: (project?: string) => Promise<GalleryProjectContext>
+  /** Pages served beside the gallery; a single project's own, never a workspace's. */
+  extension?: GalleryExtension | null
 }
 
 async function serveUntilStopped(
@@ -118,6 +121,7 @@ async function serveUntilStopped(
     port: args.port,
     open: !args.noOpen,
     onProgress: log,
+    ...(access.extension ? { extension: access.extension } : {}),
     onReady: (url) => announceGalleryReady(
       url, initial.snapshot.totals.entries, undefined, undefined, args.edit, budget ? describeBudget(budget) : null,
     ),
@@ -204,5 +208,6 @@ export async function runGallery(args: Args): Promise<void> {
   await serveUntilStopped(await build(), reload, args, {
     manifestFor: () => path.resolve(args.manifest),
     loadProject: () => openLibraryProject(args.manifest, { lockPath: args.lock, env: false }),
+    extension: createEpixelyExtension(path.resolve(args.manifest)),
   })
 }
