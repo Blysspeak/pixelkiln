@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { buildCatalog } from "../src/epixely/catalog.ts"
+import { despots } from "../src/epixely/despots.ts"
 import { makeActor, makeRng, onScreen, sendAll, stepActor } from "../src/epixely/client/sim.ts"
 import { loadEpixelyConfig } from "../src/epixely/config.ts"
 import { createEpixelyExtension } from "../src/epixely/extension.ts"
@@ -104,6 +105,62 @@ describe("the player's colour", () => {
     const px = new Uint8Array([0x6e, 0x0b, 0x29, 255, 0xf6, 0x0b, 0x5e, 255])
     recolor(px, KEY_TONES)
     expect([...px]).toEqual([0xb6, 0x20, 0x2b, 255, 0xff, 0x70, 0x5c, 255])
+  })
+})
+
+describe("the specks of the mark", () => {
+  const M = [0xf6, 0x0b, 0x5e, 255] // A mark pixel.
+  const S = [0x9c, 0x6f, 0x53, 255] // Skin.
+  const W = [0x9f, 0x6f, 0x34, 255] // Wood of the handle, another colour.
+
+  const frame = (rows: number[][]): { data: Uint8Array; width: number; height: number } => ({
+    data: new Uint8Array(rows.flat(2)),
+    width: rows[0]!.length,
+    height: rows.length,
+  })
+
+  it("erases a speck of one and blends it into the most common neighbour", () => {
+    const px = frame([
+      [S, S, S, S],
+      [S, M, S, W],
+      [S, S, S, S],
+    ])
+    expect(despots(px.data, px)).toBe(1)
+    expect([...px.data.subarray(16, 20)]).toEqual(S) // The speck took the skin.
+  })
+
+  it("erases a connected group of three, but not a band of six", () => {
+    const trio = frame([
+      [S, S, S, S, S],
+      [S, M, M, M, S],
+      [S, S, S, S, S],
+    ])
+    expect(despots(trio.data, trio)).toBe(3)
+
+    const band = frame([
+      [S, M, M, M, M, M, M, S],
+      [S, M, M, M, M, M, M, S],
+    ])
+    expect(despots(band.data, band)).toBe(0) // Six and more is a mark, kept.
+  })
+
+  it("counts a group by 8-neighbour connection, diagonal specks together", () => {
+    const px = frame([
+      [M, S, S],
+      [S, M, S],
+      [S, S, S],
+    ])
+    expect(despots(px.data, px)).toBe(2)
+    expect([...px.data.subarray(16, 20)]).toEqual(S)
+  })
+
+  it("leaves a lone mark on empty ground alone", () => {
+    const E = [0, 0, 0, 0] // Clear.
+    const px = frame([
+      [M, E],
+    ])
+    expect(despots(px.data, px)).toBe(0)
+    expect([...px.data.subarray(0, 4)]).toEqual(M)
   })
 })
 

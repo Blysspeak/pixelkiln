@@ -1,3 +1,4 @@
+import { despots } from "../despots.ts"
 import { PLAYERS, recolor } from "../recolor.ts"
 
 /**
@@ -43,6 +44,7 @@ function base(url: string): Base | null {
     const ctx = canvas.getContext("2d", { willReadFrequently: true })!
     ctx.drawImage(img, 0, 0)
     const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    despots(pixels.data, { width: canvas.width, height: canvas.height })
     bases.set(url, { width: canvas.width, height: canvas.height, pixels, floor: floorOf(pixels) })
     onLoad()
   }
