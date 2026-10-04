@@ -33,6 +33,8 @@ export interface RenderGalleryOptions {
    * `galleryContentSecurityPolicy(nonce)` header, so nothing else inline can run.
    */
   nonce?: string
+  /** Links to pages served beside the gallery, shown in the header. */
+  links?: { href: string; label: string }[]
 }
 
 /**
@@ -88,6 +90,9 @@ export function renderGallery(snapshot: GallerySnapshot, opts: RenderGalleryOpti
   const title = `${snapshot.project?.name ?? "workspace"} | pixelkiln`
   const { css, js } = clientAssets()
   const nonce = opts.nonce ? ` nonce="${escapeHtml(opts.nonce)}"` : ""
+  const links = (opts.links ?? [])
+    .map((l) => `<a class="pagelink" href="${escapeHtml(l.href)}">${escapeHtml(l.label)}</a>`)
+    .join("")
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -104,7 +109,7 @@ ${css}</style>
     <h1>pixelkiln</h1>
     <span class="project" id="project"></span>
     <span class="grow"></span>
-    <label class="search"><input id="q" type="search" placeholder="Search assets, prompts, ids, hashes" autocomplete="off"><kbd>/</kbd></label>
+    ${links}<label class="search"><input id="q" type="search" placeholder="Search assets, prompts, ids, hashes" autocomplete="off"><kbd>/</kbd></label>
     <details class="menu" id="view-menu">
       <summary title="Sort, group, card size, backdrop, and playback">View</summary>
       <div class="menu-panel">

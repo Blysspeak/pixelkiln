@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { createServer, type IncomingMessage, type Server } from "node:http"
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import { readFile } from "node:fs/promises"
 import { openExternal } from "../open.ts"
 import { galleryContentSecurityPolicy, renderGallery } from "./page.ts"
@@ -62,6 +62,18 @@ export interface GalleryServerOptions {
   price?: (body: unknown) => Promise<unknown>
   /** Enable `POST /api/skeleton/estimate` (a direct PixelLab call the page confirms first) and `GET /api/skeleton`, its session count. */
   skeleton?: GallerySkeletonHandlers
+  /** Extra read-only pages; see `GalleryExtension`. */
+  extension?: GalleryExtension
+}
+
+/**
+ * Pages of a fork's own, served beside the gallery: links for its header and
+ * a handler for the GET routes the gallery does not answer itself.
+ */
+export interface GalleryExtension {
+  links: { href: string; label: string }[]
+  /** Answers the request and returns true, or returns false when the path is not its own. */
+  handle(req: IncomingMessage, res: ServerResponse, url: URL, gallery: { load: () => Promise<GalleryBuild> }): Promise<boolean>
 }
 
 export interface GalleryServer {
@@ -339,6 +351,7 @@ export async function serveGallery(opts: GalleryServerOptions): Promise<GalleryS
           editable: Boolean(opts.edit),
           generation: Boolean(opts.generate),
           editor: Boolean(opts.editor),
+          ...(opts.extension ? { links: opts.extension.links } : {}),
         }))
         return
       }
@@ -352,6 +365,7 @@ export async function serveGallery(opts: GalleryServerOptions): Promise<GalleryS
         res.end(JSON.stringify(snapshot))
         return
       }
+      if (opts.extension && await opts.extension.handle(req, res, url, { load })) return
       const mediaMatch = /^\/media\/([0-9a-f]{24})$/.exec(url.pathname)
       if (mediaMatch) {
         const asset = media.get(mediaMatch[1]!)

@@ -488,6 +488,8 @@ td.col-on { background:rgba(255,107,53,.08); }
 /* ---- View menu, card sizes, tag chips, shortcut sheet ---- */
 .bar { flex-wrap:nowrap; }
 .bar > button, .bar > .editing { white-space:nowrap; flex:none; }
+.bar > .pagelink { white-space:nowrap; flex:none; padding:6px 11px; border:1px solid var(--accent); color:var(--accent); text-decoration:none; }
+.bar > .pagelink:hover { background:var(--accent); color:var(--bg); }
 .bar .search { flex:0 1 360px; min-width:180px; }
 .menu { position:relative; }
 .menu > summary { list-style:none; cursor:pointer; padding:6px 11px; border:1px solid var(--line); white-space:nowrap; }
