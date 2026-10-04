@@ -162,6 +162,33 @@ describe("the specks of the mark", () => {
     expect(despots(px.data, px)).toBe(0)
     expect([...px.data.subarray(0, 4)]).toEqual(M)
   })
+
+  it("grows the mark over its redder edge and gives it the key tone", () => {
+    // The crimson shade just past 346 degrees beside a wide band.
+    const R = [0x7c, 0x00, 0x18, 255] // Hue ~347, dark: joins, shadow tone.
+    const P = [0xf9, 0x5d, 0x75, 255] // Hue ~350, pale: joins, light tone.
+    const px = frame([
+      [S, S, S, S, S, S, S, S, S],
+      [S, M, M, M, M, R, P, S, S],
+    ])
+    expect(despots(px.data, px)).toBe(2)
+    // The band of six stayed a mark; the joined pixels became key tones.
+    expect([...px.data.subarray(56, 60)]).toEqual([0xb6, 0x20, 0x2b, 255]) // KEY_TONES.shadow
+    expect([...px.data.subarray(60, 64)]).toEqual([0xf9, 0xa8, 0x95, 255]) // KEY_TONES.light
+    recolor(px.data, KEY_TONES) // And recolor still sees them as the mark.
+    expect([...px.data.subarray(56, 59)]).toEqual([...KEY_TONES.shadow])
+  })
+
+  it("dissolves a small group together with its redder edge", () => {
+    const R = [0x74, 0x27, 0x35, 255] // Just past 346, dark.
+    const px = frame([
+      [S, S, S, S, S],
+      [S, M, R, S, S],
+      [S, S, S, S, S],
+    ])
+    expect(despots(px.data, px)).toBe(2) // Seed and edge both dissolved.
+    expect([...px.data.subarray(24, 28)]).toEqual(S) // The seed took the skin.
+  })
 })
 
 const WORKER_INI = `[sheet]
