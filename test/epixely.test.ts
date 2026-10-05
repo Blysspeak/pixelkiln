@@ -12,9 +12,22 @@ import { drawnOrMirrored, headingOf, nearest, poseOf, type Dir } from "../src/ep
 import { formatSheetIni, parseIni, parseSheetIni, splitAnimName } from "../src/epixely/ini.ts"
 import { KEY_TONES, markTone, PLAYERS, recolor } from "../src/epixely/recolor.ts"
 import { buildIsoScene, loopNameOf, sceneCharacters } from "../src/epixely/scene.ts"
+import { buildStand } from "../src/epixely/stand.ts"
 import { serveGallery } from "../src/gallery/server.ts"
 import type { GalleryItem, GallerySnapshot } from "../src/gallery/snapshot.ts"
 import { encodeRgbaPng } from "../src/png.ts"
+
+const SHEET_INI = `[sheet]
+cell_w = 8
+cell_h = 8
+anchor_x = 4
+anchor_y = 7
+columns = 1
+
+[animations]
+base = 0 1 0
+`
+const PNG = encodeRgbaPng(1, 1, Buffer.from([0xff, 0x00, 0xff, 0xff]))
 
 const FOUR: Dir[] = ["south", "east", "north", "west"]
 const EIGHT: Dir[] = ["south", "south-east", "east", "north-east", "north", "north-west", "west", "south-west"]
@@ -297,6 +310,30 @@ const snapshotOf = (items: GalleryItem[]): GallerySnapshot =>
     styles: [{ id: "units", outDir: "units" }, { id: "buildings2", outDir: "buildings" }, { id: "icons", outDir: "icons" }, { id: "misc", outDir: "misc" }],
     items,
   }) as unknown as GallerySnapshot
+
+describe("the stand", () => {
+  it("holds every building sheet of the game and every base of the project", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "kiln-stand-"))
+    const config = { data: path.join(dir, "data"), buildings: [], units: {} } as unknown as Parameters<typeof buildStand>[0]
+    const sprites = path.join(config.data, "sprites", "iso", "buildings")
+    const buildings = path.join(config.data, "buildings")
+    await mkdir(sprites, { recursive: true })
+    await mkdir(buildings, { recursive: true })
+    for (const id of ["watchtower", "gate_era2", "shipyard_00", "shipyard_07"]) {
+      await writeFile(path.join(sprites, id + ".ini"), SHEET_INI)
+      await writeFile(path.join(sprites, id + ".png"), PNG)
+    }
+    await writeFile(path.join(buildings, "watchtower.ini"), "[building]\nname = Башня\nwidth = 2\nheight = 2\n")
+    await writeFile(path.join(buildings, "gate.ini"), "[building]\nname = Ворота\nwidth = 1\nheight = 1\n")
+    await writeFile(path.join(buildings, "shipyard.ini"), "[building]\nname = Верфь\nwidth = 3\nheight = 3\n")
+    const snapshot = { items: [], styles: [] } as unknown as GallerySnapshot
+    const { stand } = buildStand(config, snapshot)
+    expect(stand.buildings.map((b) => b.id)).toEqual(["gate_era2", "shipyard", "watchtower"]) // _00.._15 is one.
+    expect(stand.buildings.find((b) => b.id === "shipyard")?.name).toContain("Верфь")
+    expect(stand.buildings.find((b) => b.id === "shipyard")?.width).toBe(3)
+    expect(stand.characters).toEqual([])
+  })
+})
 
 describe("the catalog", () => {
   const snapshot = snapshotOf([

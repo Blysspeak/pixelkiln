@@ -29,7 +29,7 @@ interface Drawable {
   draw: () => void
 }
 
-function blit(ctx: CanvasRenderingContext2D, f: Frame, x: number, y: number, zoom: number): void {
+export function blit(ctx: CanvasRenderingContext2D, f: Frame, x: number, y: number, zoom: number): void {
   const px = f.pixel * zoom
   const w = Math.round(f.w * px)
   const h = Math.round(f.h * px)

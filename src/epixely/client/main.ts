@@ -1,6 +1,6 @@
 import { hex, PLAYERS } from "../recolor.ts"
 import type { IsoScene } from "../scene.ts"
-import { characterCast, unitCast, type Cast } from "./cast.ts"
+import { characterCast, type Cast } from "./cast.ts"
 import { drawScene, type Standing, type View } from "./draw.ts"
 import { HALF_H, HALF_W, layOut, MAP, paintGround, unproject } from "./ground.ts"
 import { whenLoaded } from "./pixels.ts"
@@ -36,7 +36,6 @@ const view: View = {
   camY: 0,
 }
 let count = numberOf("count", 10, COUNTS)
-let withOld = query.get("old") !== "0"
 const chosen = new Set(SCENE.characters.map((c) => c.key))
 
 let casts: Cast[] = []
@@ -45,28 +44,16 @@ let standing: Standing[] = []
 let ground: HTMLCanvasElement | null = null
 const rnd = makeRng(20261005)
 
-/** The crowd anew: the chosen characters in turn, and the game's units among them when asked. */
+/** The crowd anew: the chosen characters in turn. */
 function populate(): void {
   const characters = SCENE.characters.filter((c) => chosen.has(c.key))
   casts = characters.map((c) => characterCast(c, SCENE.units))
-  const fresh = casts.length
   actors = []
-  for (let i = 0; i < count && fresh > 0; i++) actors.push(makeActor(i % fresh, casts[i % fresh]!.speed, layout.meadow, rnd))
-  standing = []
-  const paired = characters.map((c) => SCENE.units.find((u) => u.id === c.unit))
-  const olds = withOld ? [...new Set(paired.filter((u) => u !== undefined))] : []
-  // With no character chosen the game's units walk alone, so the ground is never empty.
-  const alone = fresh === 0 ? SCENE.units.slice(0, 6) : []
-  for (const unit of [...olds, ...alone]) {
-    casts.push(unitCast(unit))
-    const n = fresh === 0 ? Math.ceil(count / alone.length) : Math.max(1, Math.round(count / 5 / olds.length))
-    for (let i = 0; i < n; i++) actors.push(makeActor(casts.length - 1, unit.speed, layout.meadow, rnd))
-  }
-  characters.forEach((c, i) => {
-    const x = layout.lineup.x + i * 2.4
-    standing.push({ cast: casts[i]!, x, y: layout.lineup.y, label: c.name })
-    const unit = paired[i]
-    if (withOld && unit) standing.push({ cast: unitCast(unit), x: x + 0.9, y: layout.lineup.y - 0.9, label: "сейчас" })
+  for (let i = 0; i < count && casts.length > 0; i++) actors.push(makeActor(i % casts.length, casts[i % casts.length]!.speed, layout.meadow, rnd))
+  standing = characters.map((c, i) => {
+    const cast = casts[i]!
+    const walks = cast.kind === "character" && cast.walk
+    return { cast, x: layout.lineup.x + i * 2.4, y: layout.lineup.y, label: walks ? c.name : c.name + " (нет ходьбы)" }
   })
 }
 
@@ -126,12 +113,6 @@ function controls(): void {
     }
     colors.append(b)
   })
-  const old = $<HTMLInputElement>("old")
-  old.checked = withOld
-  old.onchange = () => {
-    withOld = old.checked
-    populate()
-  }
   const cast = $("cast")
   for (const c of SCENE.characters) {
     const b = document.createElement("button")

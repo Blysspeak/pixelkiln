@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url"
 import { bundleGalleryClient } from "../gallery/client-bundle.ts"
 import type { Catalog } from "./catalog.ts"
 import type { IsoScene } from "./scene.ts"
+import type { StandData } from "./stand.ts"
 
 /**
  * The fork's own pages: the catalog and the isometric scene. Like the
@@ -15,6 +16,7 @@ const CLIENT_DIR = new URL("./client/", import.meta.url)
 /** Each page's stylesheet, its prebuilt script in `dist/client/`, and the entry that script is bundled from. */
 export const CLIENT_PAGES = {
   iso: { css: "iso.css", js: "iso.js", entry: "main.ts" },
+  stand: { css: "iso.css", js: "stand.js", entry: "stand.ts" },
   catalog: { css: "catalog.css", js: "catalog.js", entry: "catalog.ts" },
 } as const
 const loaded = new Map<string, { css: string; js: string }>()
@@ -60,18 +62,33 @@ ${js}</script>
 export function renderIsoPage(scene: IsoScene, project: string, nonce: string): string {
   return documentOf("iso", `${project} | изометрия`, nonce, `<header>
   <a href="/cast">← Каталог</a>
+  <a href="/stand">Стенд</a>
   <a href="/">Галерея</a>
   <h1>Изометрия</h1>
   <div class="group"><span>приближение</span><div class="seg" id="zoom"></div></div>
   <div class="group"><span>пиксель фигуры</span><div class="seg" id="size"></div></div>
   <div class="group"><span>цвет игрока</span><div class="seg" id="color"></div></div>
   <div class="group"><span>фигур</span><div class="seg" id="count"></div></div>
-  <label class="check"><input id="old" type="checkbox"> нынешние юниты рядом</label>
   <div class="group"><span>персонажи</span><div class="seg" id="cast"></div></div>
-  <div class="hint">Клик — все идут туда. Правая кнопка — тащить землю, колесо — приближение. В ряд стоят пары: новый рисунок и нынешний юнит игры («сейчас»).</div>
+  <div class="hint">Клик — все идут туда. Правая кнопка — тащить землю, колесо — приближение. В ряд стоят новые рисунки; у фигуры без ходьбы подпись говорит об этом.</div>
   <div id="problems" hidden></div>
 </header>
 <canvas id="scene"></canvas>`, `const SCENE = ${embed(scene)};`)
+}
+
+export function renderStandPage(stand: StandData, project: string, nonce: string): string {
+  return documentOf("stand", `${project} | стенд`, nonce, `<header>
+  <a href="/iso">← Изометрия</a>
+  <a href="/cast">Каталог</a>
+  <a href="/">Галерея</a>
+  <h1>Стенд</h1>
+  <div class="group"><span>приближение</span><div class="seg" id="zoom"></div></div>
+  <div class="group"><span>пиксель фигуры</span><div class="seg" id="size"></div></div>
+  <div class="group"><span>цвет игрока</span><div class="seg" id="color"></div></div>
+  <div class="hint">Все здания игры и все персонажи проекта. Персонаж стоит в кольце своих направлений и играет свои циклы; без ходьбы — пишет об этом. Правая кнопка — тащить землю, колесо — приближение.</div>
+  <div id="problems" hidden></div>
+</header>
+<canvas id="scene"></canvas>`, `const STAND = ${embed(stand)};`)
 }
 
 export function renderCatalogPage(catalog: Catalog, nonce: string): string {

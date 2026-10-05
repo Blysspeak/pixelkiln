@@ -76,7 +76,8 @@ export function loopNameOf(assetId: string, direction: string | null): string {
   return stem.slice(stem.lastIndexOf(".") + 1)
 }
 
-export function buildIsoScene(config: EpixelyConfig, snapshot: GallerySnapshot): IsoSceneBuild {
+/** A collector of the game's sheets: the scene and the stand share one, so a sheet is read and named once. */
+export function sheetCollector(config: EpixelyConfig) {
   const files = new Map<string, string>()
   const problems: string[] = []
   const sprites = path.join(config.data, "sprites")
@@ -101,6 +102,23 @@ export function buildIsoScene(config: EpixelyConfig, snapshot: GallerySnapshot):
     if (!found && !problems.some((p) => p.startsWith(rel))) problems.push(`${rel}: no sheet in the game's data`)
     return found
   }
+  /** The game's name and footprint of a building id, with the era and turn numbers taken off. */
+  const facts = (id: string): { name: string; width: number; height: number } | null => {
+    const base = id.replace(/_era\d+$/, "").replace(/_\d+$/, "")  // The era and the turn are not the name.
+    const file = path.join(config.data, "buildings", base + ".ini")
+    if (!existsSync(file)) return null
+    const section = parseIni(readFileSync(file, "utf8"))["building"] ?? {}
+    return {
+      name: section.name ?? id,
+      width: Number.parseInt(section.width ?? "", 10) || 1,
+      height: Number.parseInt(section.height ?? "", 10) || 1,
+    }
+  }
+  return { sheet, required, facts, files, problems }
+}
+
+export function buildIsoScene(config: EpixelyConfig, snapshot: GallerySnapshot): IsoSceneBuild {
+  const { sheet, required, facts, files, problems } = sheetCollector(config)
   const ids = (dir: string): string[] => {
     const at = path.join(config.data, dir)
     return existsSync(at) ? readdirSync(at).filter((f) => f.endsWith(".ini")).map((f) => f.slice(0, -4)).sort() : []
@@ -130,14 +148,9 @@ export function buildIsoScene(config: EpixelyConfig, snapshot: GallerySnapshot):
     }
     const art = required(`iso/buildings/${id}`)
     if (!art) continue
-    const building = section("buildings", base, "building")
-    buildings.push({
-      id,
-      name: building.name ?? id,
-      width: Number.parseInt(building.width ?? "", 10) || 1,
-      height: Number.parseInt(building.height ?? "", 10) || 1,
-      sheet: art,
-    })
+    const building = facts(id)
+    if (!building) continue
+    buildings.push({ id, name: building.name, width: building.width, height: building.height, sheet: art })
   }
 
   return {

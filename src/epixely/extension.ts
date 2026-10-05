@@ -5,8 +5,9 @@ import { galleryContentSecurityPolicy } from "../gallery/page.ts"
 import type { GalleryExtension } from "../gallery/server.ts"
 import { buildCatalog, type GameUnitFacts } from "./catalog.ts"
 import { loadEpixelyConfig } from "./config.ts"
-import { renderCatalogPage, renderIsoPage } from "./page.ts"
+import { renderCatalogPage, renderIsoPage, renderStandPage } from "./page.ts"
 import { buildIsoScene, GAME_ROUTE } from "./scene.ts"
+import { buildStand } from "./stand.ts"
 
 /**
  * The fork's pages as an extension of the gallery server: `/cast` is the
@@ -35,9 +36,9 @@ export function createEpixelyExtension(manifestPath: string): GalleryExtension |
     res.end(render(nonce))
   }
   return {
-    links: [{ href: "/cast", label: "Каталог" }, { href: "/iso", label: "Изометрия" }],
+    links: [{ href: "/cast", label: "Каталог" }, { href: "/iso", label: "Изометрия" }, { href: "/stand", label: "Стенд" }],
     async handle(req, res, url, gallery) {
-      const page = /^\/(?:api\/)?(iso|cast)(?:\.json)?$/.exec(url.pathname)?.[1]
+      const page = /^\/(?:api\/)?(iso|cast|stand)(?:\.json)?$/.exec(url.pathname)?.[1]
       if (page) {
         // Read again each time: the settings and the game's data may have changed since the server started.
         const config = loadEpixelyConfig(manifestPath)
@@ -49,6 +50,13 @@ export function createEpixelyExtension(manifestPath: string): GalleryExtension |
         if (page === "iso") {
           if (asJson) json(res, build.scene)
           else html(res, (nonce) => renderIsoPage(build.scene, snapshot.project?.name ?? "pixelkiln", nonce))
+          return true
+        }
+        if (page === "stand") {
+          const built = buildStand(config, snapshot)
+          files = built.files
+          if (asJson) json(res, built.stand)
+          else html(res, (nonce) => renderStandPage(built.stand, snapshot.project?.name ?? "pixelkiln", nonce))
           return true
         }
         const game = new Map<string, GameUnitFacts>(

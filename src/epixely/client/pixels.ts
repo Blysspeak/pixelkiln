@@ -17,6 +17,14 @@ interface Base {
 const bases = new Map<string, Base | null>()
 const painted = new Map<string, HTMLCanvasElement>()
 let onLoad = () => {}
+let bust = ""
+
+/** Forgets every loaded picture, so the next ask loads them anew; `v` busts the browser cache. */
+export function forgetPictures(v: string): void {
+  bust = v ? "?" + v : ""
+  bases.clear()
+  painted.clear()
+}
 
 /** Called whenever a picture finishes loading, so a still scene redraws. */
 export function whenLoaded(fn: () => void): void {
@@ -48,7 +56,7 @@ function base(url: string): Base | null {
     bases.set(url, { width: canvas.width, height: canvas.height, pixels, floor: floorOf(pixels) })
     onLoad()
   }
-  img.src = url
+  img.src = url + bust
   return null
 }
 
