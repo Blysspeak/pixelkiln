@@ -3,6 +3,7 @@ import path from "node:path"
 import type { GallerySnapshot } from "../gallery/snapshot.ts"
 import type { EpixelyConfig } from "./config.ts"
 import { isDir, type Dir } from "./facing.ts"
+import { parsePalette, type Palette } from "./palette.ts"
 import { parseIni, parseSheetIni, splitAnimName, type SheetMeta } from "./ini.ts"
 
 /**
@@ -42,6 +43,8 @@ export interface SceneCharacter {
   /** The gallery key of the base: `<style>/<asset>`. */
   key: string
   name: string
+  /** The palette of its reference (palette.json); null when the character has none. */
+  palette: Palette | null
   /** The unit of the game it stands for, when the game has one. */
   unit: string | null
   width: number
@@ -52,6 +55,8 @@ export interface SceneCharacter {
 }
 
 export interface IsoScene {
+  /** The hue window of the settings, for characters without a palette. */
+  mark: { hue: [number, number]; minSaturation: number }
   grass: GameSheet | null
   earth: GameSheet | null
   tree: GameSheet | null
@@ -155,6 +160,7 @@ export function buildIsoScene(config: EpixelyConfig, snapshot: GallerySnapshot):
 
   return {
     scene: {
+      mark: config.mark,
       grass: required("iso/terrain/grass"),
       earth: sheet("iso/terrain/earth"),
       tree: sheet("nodes/tree"),
@@ -167,8 +173,21 @@ export function buildIsoScene(config: EpixelyConfig, snapshot: GallerySnapshot):
   }
 }
 
+/** palette.json of `art/units/<assetId>`, parsed; null when the file is missing or names no key color. */
+function paletteOf(artDir: string | undefined, assetId: string): Palette | null {
+  if (!artDir) return null
+  const file = path.join(artDir, "units", assetId, "palette.json")
+  if (!existsSync(file)) return null
+  try {
+    return parsePalette(JSON.parse(readFileSync(file, "utf8")))
+  } catch {
+    return null // A broken palette falls back to the hue rule, not to a broken page.
+  }
+}
+
 /** The project's character bases with their standing pictures and loops, from the gallery snapshot. */
-export function sceneCharacters(snapshot: GallerySnapshot, config: Pick<EpixelyConfig, "units">, gameUnits: ReadonlySet<string>): SceneCharacter[] {
+export function sceneCharacters(snapshot: GallerySnapshot, config: Pick<EpixelyConfig, "units" | "art">, gameUnits: ReadonlySet<string>): SceneCharacter[] {
+  const artDir = config.art
   const characters = new Map<string, SceneCharacter>()
   for (const item of snapshot.items) {
     if (item.character?.kind !== "base" || item.project) continue
@@ -181,6 +200,7 @@ export function sceneCharacters(snapshot: GallerySnapshot, config: Pick<EpixelyC
     characters.set(item.key, {
       key: item.key,
       name: item.assetId,
+      palette: paletteOf(artDir, item.assetId),
       unit: gameUnits.has(unit) ? unit : null,
       width: item.width ?? 0,
       height: item.height ?? 0,

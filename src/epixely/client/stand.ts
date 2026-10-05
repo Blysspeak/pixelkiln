@@ -5,7 +5,9 @@ import { characterCast, type Cast } from "./cast.ts"
 import { blit, type View } from "./draw.ts"
 import type { Frame } from "./cast.ts"
 import { mapOf, paintStandGround, placeStand, projectStand } from "./standGround.ts"
-import { feetOf, forgetPictures, tinted, whenLoaded } from "./pixels.ts"
+import { feetOf, forgetPictures, registerPalette, tinted, whenLoaded } from "./pixels.ts"
+import { setMarkWindow } from "../despots.ts"
+import { urlsOf } from "./cast.ts"
 
 /**
  * The stand page: every building of the game in rows on its own ground, and
@@ -142,7 +144,8 @@ function draw(clock: number): void {
         const feet = standing ? feetOf(standing) : undefined
         if (image && feet) blit(ctx, { image, sx: 0, sy: 0, w: image.width, h: image.height, footX: image.width / 2, footY: feet.y, flip: false, pixel: view.size }, sx, sy, zoom)
         label(c.name, sx, sy + 13, "#e8e2d0")
-        label(walking ? "" : "нет ходьбы", sx, sy + 25, "#e8b46a")
+        const notes = [walking ? "" : "нет ходьбы", c.palette ? "" : "нет палитры"].filter(Boolean).join(", ")
+        label(notes, sx, sy + 25, "#e8b46a")
       },
     })
   })
@@ -251,6 +254,8 @@ async function watch(): Promise<void> {
 
 function populate(): void {
   placeStand(stand.buildings, stand.characters)
+  setMarkWindow(stand.mark)
+  for (const c of stand.characters) registerPalette(urlsOf(c), c.palette ?? null)
 }
 
 window.addEventListener("resize", resize)

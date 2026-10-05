@@ -1,4 +1,5 @@
 import { despots } from "../despots.ts"
+import { byPalette, type Palette } from "../palette.ts"
 import { PLAYERS, recolor } from "../recolor.ts"
 
 /**
@@ -16,8 +17,15 @@ interface Base {
 
 const bases = new Map<string, Base | null>()
 const painted = new Map<string, HTMLCanvasElement>()
+/** The palette a picture's character stands for, by its URL; none: the hue rule cuts the mark. */
+const palettes = new Map<string, Palette>()
 let onLoad = () => {}
 let bust = ""
+
+/** Names the palette of every URL of a character (or none); call before the pictures load. */
+export function registerPalette(urls: Iterable<string>, palette: Palette | null): void {
+  for (const url of urls) palettes.set(url, palette ?? { colors: [] })
+}
 
 /** Forgets every loaded picture, so the next ask loads them anew; `v` busts the browser cache. */
 export function forgetPictures(v: string): void {
@@ -52,7 +60,9 @@ function base(url: string): Base | null {
     const ctx = canvas.getContext("2d", { willReadFrequently: true })!
     ctx.drawImage(img, 0, 0)
     const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
-    despots(pixels.data, { width: canvas.width, height: canvas.height })
+    const palette = palettes.get(url)
+    if (palette && palette.colors.length > 0) byPalette(pixels.data, { width: canvas.width, height: canvas.height }, palette)
+    else despots(pixels.data, { width: canvas.width, height: canvas.height })
     bases.set(url, { width: canvas.width, height: canvas.height, pixels, floor: floorOf(pixels) })
     onLoad()
   }

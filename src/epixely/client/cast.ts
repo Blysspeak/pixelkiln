@@ -24,6 +24,15 @@ export function characterCast(character: SceneCharacter, units: GameUnit[]): Cas
   }
 }
 
+/** Every URL a character is drawn from: its standing pictures and every loop frame. */
+export function urlsOf(c: SceneCharacter): string[] {
+  const urls = Object.values(c.stills)
+  for (const loop of Object.values(c.loops)) {
+    for (const frames of Object.values(loop.frames)) urls.push(...frames)
+  }
+  return urls
+}
+
 export function unitCast(unit: GameUnit): Cast {
   return { kind: "unit", name: unit.name, speed: unit.speed, unit }
 }

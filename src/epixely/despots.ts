@@ -1,4 +1,4 @@
-import { KEY_TONES, markTone } from "./recolor.ts"
+import { KEY_TONES } from "./recolor.ts"
 
 /**
  * The mark of the player's colour on a generated picture, made whole and
@@ -21,6 +21,22 @@ interface Size {
   height: number
 }
 
+/** The hue band a mark is cut by when a character has no palette: from the settings. */
+export interface MarkWindow {
+  hue: [number, number]
+  minSaturation: number
+}
+
+/** The window the gallery has drawn marks in since it began; a project setting can move it. */
+export const DEFAULT_MARK: MarkWindow = { hue: [295, 346], minSaturation: 0.55 }
+
+let markWindow = DEFAULT_MARK
+
+/** Sets the hue window every picture without a palette of its own is cut by. */
+export function setMarkWindow(w: MarkWindow): void {
+  markWindow = w
+}
+
 /** The redder edge of the mark: hue 346 to 360, saturation from 0.45, opaque. */
 function joinsMark(r: number, g: number, b: number, a: number): boolean {
   if (a === 0) return false
@@ -28,7 +44,7 @@ function joinsMark(r: number, g: number, b: number, a: number): boolean {
   const spread = max - Math.min(r, g, b)
   if (max < 56 || spread === 0 || max !== r) return false
   const hue = (60 * ((((g - b) / spread) % 6) + 6)) % 360
-  return hue > 346 && hue < 360 && spread / max >= 0.45
+  return hue > markWindow.hue[1] && hue < 360 && spread / max >= 0.45
 }
 
 /** The key tone a joined pixel stands for by the mark's own brightness rule. */
@@ -40,8 +56,25 @@ function joinedTone(r: number, g: number, b: number): 1 | 2 | 3 {
   return saturation < 0.8 && value > 0.9 ? 3 : 2
 }
 
+/** The hue rule with the window of the settings, not the one baked into markTone. The
+ * window is where the mark's colour lies, whatever channel of it is the largest. */
+function seedTone(r: number, g: number, b: number): 0 | 1 | 2 | 3 {
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const spread = max - min
+  if (max < 56 || spread === 0) return 0
+  let hue: number
+  if (max === r) hue = 60 * (((g - b) / spread) % 6)
+  else if (max === g) hue = 60 * ((b - r) / spread + 2)
+  else hue = 60 * ((r - g) / spread + 4)
+  hue = (hue + 360) % 360
+  if (hue < markWindow.hue[0] || hue > markWindow.hue[1] || spread / max < markWindow.minSaturation) return 0
+  const value = max / 255
+  return value < 0.62 ? 1 : spread / max < 0.8 && value > 0.9 ? 3 : 2
+}
+
 const marked = (data: Uint8Array | Uint8ClampedArray, i: number): boolean =>
-  data[i + 3] !== 0 && markTone(data[i]!, data[i + 1]!, data[i + 2]!) !== 0
+  data[i + 3] !== 0 && seedTone(data[i]!, data[i + 1]!, data[i + 2]!) !== 0
 
 const neighbours = ({ width, height }: Size, i: number): number[] => {
   const x = (i / 4) % width

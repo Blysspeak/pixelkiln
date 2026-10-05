@@ -1,9 +1,10 @@
 import { hex, PLAYERS } from "../recolor.ts"
 import type { IsoScene } from "../scene.ts"
-import { characterCast, type Cast } from "./cast.ts"
+import { characterCast, urlsOf, type Cast } from "./cast.ts"
 import { drawScene, type Standing, type View } from "./draw.ts"
 import { HALF_H, HALF_W, layOut, MAP, paintGround, unproject } from "./ground.ts"
-import { whenLoaded } from "./pixels.ts"
+import { registerPalette, whenLoaded } from "./pixels.ts"
+import { setMarkWindow } from "../despots.ts"
 import { makeActor, makeRng, sendAll, stepActor, type Actor } from "./sim.ts"
 
 /**
@@ -84,6 +85,12 @@ function choice<T>(host: HTMLElement, values: T[], label: (v: T) => string, curr
     }))
   }
   paint()
+}
+
+/** Names the palette of every character's pictures; the window is the settings' fallback. */
+function palettes(): void {
+  setMarkWindow(SCENE.mark)
+  for (const c of SCENE.characters) registerPalette(urlsOf(c), c.palette ?? null)
 }
 
 function controls(): void {
@@ -177,4 +184,5 @@ resize()
 controls()
 pointer()
 populate()
+palettes()
 requestAnimationFrame(tick)

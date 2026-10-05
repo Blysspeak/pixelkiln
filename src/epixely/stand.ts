@@ -11,6 +11,8 @@ import { sceneCharacters, sheetCollector, type GameBuilding, type GameSheet, typ
  * game's data and gallery snapshot.
  */
 export interface StandData {
+  /** The hue window of the settings, for characters without a palette. */
+  mark: { hue: [number, number]; minSaturation: number }
   grass: GameSheet | null
   buildings: GameBuilding[]
   characters: SceneCharacter[]
@@ -37,5 +39,5 @@ export function buildStand(config: EpixelyConfig, snapshot: GallerySnapshot): { 
     buildings.push({ id: one, name: `${known.name} (${one})`, width: known.width, height: known.height, sheet: art })
   }
   const grass = required("iso/terrain/grass")
-  return { stand: { grass, buildings, characters: sceneCharacters(snapshot, config, new Set()), problems }, files }
+  return { stand: { mark: config.mark, grass, buildings, characters: sceneCharacters(snapshot, config, new Set()), problems }, files }
 }

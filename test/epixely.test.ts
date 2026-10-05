@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { buildCatalog } from "../src/epixely/catalog.ts"
-import { despots } from "../src/epixely/despots.ts"
+import { despots, setMarkWindow } from "../src/epixely/despots.ts"
+import { byPalette, parsePalette } from "../src/epixely/palette.ts"
 import { makeActor, makeRng, onScreen, sendAll, stepActor } from "../src/epixely/client/sim.ts"
 import { loadEpixelyConfig } from "../src/epixely/config.ts"
 import { createEpixelyExtension } from "../src/epixely/extension.ts"
@@ -310,6 +311,98 @@ const snapshotOf = (items: GalleryItem[]): GallerySnapshot =>
     styles: [{ id: "units", outDir: "units" }, { id: "buildings2", outDir: "buildings" }, { id: "icons", outDir: "icons" }, { id: "misc", outDir: "misc" }],
     items,
   }) as unknown as GallerySnapshot
+
+describe("the palette of a character's reference", () => {
+  const S = [0x9c, 0x6f, 0x53, 255] // Skin.
+  const frame = (rows: number[][]): { data: Uint8Array; width: number; height: number } => ({
+    data: new Uint8Array(rows.flat(2)),
+    width: rows[0]!.length,
+    height: rows.length,
+  })
+
+  it("cuts the mark by exact colors and tones by role", () => {
+    const palette = parsePalette({ colors: [
+      { hex: "#f60b5e", role: "key.main" },
+      { hex: "#6e0b29", role: "key.shadow" },
+      { hex: "#9c6f53", role: "other" },
+    ] })
+    expect(palette).not.toBeNull()
+    const px = frame([
+      [S, S, S, S, S, S],
+      [S, [0xf6, 0x0b, 0x5e, 255], [0xf6, 0x0b, 0x5e, 255], [0xf6, 0x0b, 0x5e, 255], [0xf6, 0x0b, 0x5e, 255], S],
+    ])
+    byPalette(px.data, px, palette!)
+    expect([...px.data.subarray(28, 31)]).toEqual([0xff, 0x70, 0x5c]) // KEY_TONES.main
+  })
+
+  it("makes a color the palette does not name its nearest, then judges it", () => {
+    const palette = parsePalette({ colors: [
+      { hex: "#f60b5e", role: "key.main" },
+      { hex: "#9c6f53", role: "other" },
+    ] })
+    const near = [0xf3, 0x0d, 0x57, 255] // A step off the main; nearer to it than to skin.
+    const px = frame([
+      [S, S, near, near, near, near, S],
+    ])
+    byPalette(px.data, px, palette!)
+    expect([...px.data.subarray(16, 19)]).toEqual([0xff, 0x70, 0x5c]) // The unnamed color became the mark.
+    const off = frame([[S, [0x93, 0x6a, 0x4b, 255], S]]) // A step off skin, far from the main.
+    byPalette(off.data, off, palette)
+    expect([...off.data.subarray(4, 7)]).toEqual([0x9c, 0x6f, 0x53]) // It snapped to skin, not the mark.
+  })
+
+  it("dissolves a group of three even by the palette", () => {
+    const palette = parsePalette({ colors: [
+      { hex: "#f60b5e", role: "key.main" },
+      { hex: "#9c6f53", role: "other" },
+    ] })
+    const M = [0xf6, 0x0b, 0x5e, 255]
+    const px = frame([
+      [S, S, S, S, S],
+      [S, M, M, M, S],
+      [S, S, S, S, S],
+    ])
+    byPalette(px.data, px, palette!)
+    expect([...px.data.subarray(24, 28)]).toEqual(S) // Dissolved into the skin.
+  })
+
+  it("takes a shared key color only beside a key color that is not shared", () => {
+    const palette = parsePalette({ colors: [
+      { hex: "#f60b5e", role: "key.main" },
+      { hex: "#e8e2d0", role: "key.light", shared: true },
+      { hex: "#9c6f53", role: "other" },
+    ] })
+    const M = [0xf6, 0x0b, 0x5e, 255]
+    const L = [0xe8, 0xe2, 0xd0, 255]
+    const alone = frame([[S, L, L, L, S]]) // Shared with no key beside: not of the mark.
+    byPalette(alone.data, alone, palette)
+    expect([...alone.data.subarray(4, 8)]).toEqual(L)
+
+    const withKey = frame([[S, L, M, M, M, L, S]])
+    byPalette(withKey.data, withKey, palette)
+    expect([...withKey.data.subarray(4, 7)]).toEqual([0xf9, 0xa8, 0x95]) // KEY_TONES.light
+  })
+
+  it("names no palette from a file without a key color", () => {
+    expect(parsePalette({ colors: [{ hex: "#9c6f53", role: "other" }] })).toBeNull()
+    expect(parsePalette({})).toBeNull()
+  })
+
+  it("cuts a blue mark by the window of the settings, not the baked purple", () => {
+    setMarkWindow({ hue: [190, 230], minSaturation: 0.4 })
+    const B = [0x2b, 0x6f, 0xd4, 255] // A blue of a new character's mark (hue about 216).
+    const px = frame([
+      [S, S, S, S, S],
+      [S, B, B, B, B, B, B, S],
+      [S, S, S, S, S],
+    ])
+    expect(despots(px.data, px)).toBe(0) // Six stayed the mark (only dissolved below would count).
+    const solo = frame([[S, B, S]])
+    expect(despots(solo.data, solo)).toBe(1)
+    setMarkWindow({ hue: [295, 346], minSaturation: 0.55 }) // Back for the other tests.
+    expect(despots(solo.data, solo)).toBe(0) // Outside the window it is no mark at all.
+  })
+})
 
 describe("the stand", () => {
   it("holds every building sheet of the game and every base of the project", async () => {
