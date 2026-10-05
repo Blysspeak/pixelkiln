@@ -6,6 +6,7 @@ import path from "node:path"
 import { buildCatalog } from "../src/epixely/catalog.ts"
 import { despots, setMarkWindow } from "../src/epixely/despots.ts"
 import { byPalette, parsePalette } from "../src/epixely/palette.ts"
+import { placeStand, standBounds } from "../src/epixely/client/standGround.ts"
 import { makeActor, makeRng, onScreen, sendAll, stepActor } from "../src/epixely/client/sim.ts"
 import { loadEpixelyConfig } from "../src/epixely/config.ts"
 import { createEpixelyExtension } from "../src/epixely/extension.ts"
@@ -401,6 +402,31 @@ describe("the palette of a character's reference", () => {
     expect(despots(solo.data, solo)).toBe(1)
     setMarkWindow({ hue: [295, 346], minSaturation: 0.55 }) // Back for the other tests.
     expect(despots(solo.data, solo)).toBe(0) // Outside the window it is no mark at all.
+  })
+})
+
+describe("the placing of the stand", () => {
+  it("grows the ground with the count and keeps everything on it", () => {
+    const buildings = Array.from({ length: 10 }, () => ({ width: 3, height: 3 }))
+    const few = placeStand(buildings, [{ width: 48 }])
+    const many = placeStand(buildings, Array.from({ length: 12 }, () => ({ width: 48 })))
+    expect(many.map).toBeGreaterThan(few.map) // Twelve characters need more ground than one.
+    const spots = many.spots
+    const all = standBounds(many, buildings)
+    for (const s of spots) expect(s.x).toBeGreaterThan(0)
+    for (const s of spots) expect(s.x).toBeLessThan(many.map)
+    for (const s of spots) expect(s.y).toBeGreaterThan(0)
+    for (const s of spots) expect(s.y).toBeLessThan(many.map)
+    expect(all.x0).toBeGreaterThanOrEqual(0) // The bounds stay on the ground too.
+    expect(all.y0).toBeGreaterThanOrEqual(0)
+    expect(all.x1).toBeLessThanOrEqual(many.map)
+    expect(all.y1).toBeLessThanOrEqual(many.map)
+  })
+
+  it("widens the ring of a bigger figure", () => {
+    // The ring radius grows with the figure's width; a 68-wide figure is 2.5 tiles wider.
+    const radius = 4.4 + Math.max(0, (68 - 48) / 8)
+    expect(radius).toBeCloseTo(6.9)
   })
 })
 

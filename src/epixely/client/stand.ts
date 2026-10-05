@@ -4,7 +4,7 @@ import type { StandData as Data } from "../stand.ts"
 import { characterCast, type Cast } from "./cast.ts"
 import { blit, type View } from "./draw.ts"
 import type { Frame } from "./cast.ts"
-import { mapOf, paintStandGround, placeStand, projectStand } from "./standGround.ts"
+import { paintStandGround, placeStand, projectStand, standBounds } from "./standGround.ts"
 import { feetOf, forgetPictures, registerPalette, tinted, whenLoaded } from "./pixels.ts"
 import { setMarkWindow } from "../despots.ts"
 import { urlsOf } from "./cast.ts"
@@ -46,6 +46,27 @@ let ground: HTMLCanvasElement | null = null
 let stand: Data = STAND
 
 /** One standing picture of a character, in a direction or its own first one. */
+/** Whether the character carries a player's mark at all: after the cut, a mark stays
+ * behind as the key tones (the first player's colour), so look for one such pixel. */
+function hasMark(c: Data["characters"][number]): boolean {
+  for (const url of Object.values(c.stills)) {
+    const image = url ? tinted(url, 0) : undefined
+    if (!image) continue
+    const ctx = image.getContext("2d", { willReadFrequently: true })
+    if (!ctx) continue
+    const data = ctx.getImageData(0, 0, image.width, image.height).data
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] === 0) continue
+      const isKey =
+        (data[i] === 0xb6 && data[i + 1] === 0x20 && data[i + 2] === 0x2b) ||
+        (data[i] === 0xff && data[i + 1] === 0x70 && data[i + 2] === 0x5c) ||
+        (data[i] === 0xf9 && data[i + 1] === 0xa8 && data[i + 2] === 0x95)
+      if (isKey) return true
+    }
+  }
+  return false
+}
+
 function stillFrame(cast: Cast, color: number, dir?: Dir): Frame | null {
   if (cast.kind !== "character") return null
   const url = dir ? cast.character.stills[dir] : cast.character.stills.south
@@ -102,8 +123,9 @@ function draw(clock: number): void {
       const url = c.stills[dir]
       if (!url) continue
       const angle = (DIRS.indexOf(dir) / DIRS.length) * 2 * Math.PI
-      const x = at0.x + Math.cos(angle) * 4.4
-      const y = at0.y + Math.sin(angle) * 4.4
+      const radius = 4.4 + Math.max(0, (c.width - 48) / 8) // A big figure's ring is wider.
+      const x = at0.x + Math.cos(angle) * radius
+      const y = at0.y + Math.sin(angle) * radius
       things.push({
         depth: x + y,
         draw: () => {
@@ -144,7 +166,11 @@ function draw(clock: number): void {
         const feet = standing ? feetOf(standing) : undefined
         if (image && feet) blit(ctx, { image, sx: 0, sy: 0, w: image.width, h: image.height, footX: image.width / 2, footY: feet.y, flip: false, pixel: view.size }, sx, sy, zoom)
         label(c.name, sx, sy + 13, "#e8e2d0")
-        const notes = [walking ? "" : "нет ходьбы", c.palette ? "" : "нет палитры"].filter(Boolean).join(", ")
+        // An animal with no mark at all needs no palette: the note is only for a figure
+        // whose colour the fallback would have to guess at.
+        const notes = [walking ? "" : "нет ходьбы", c.palette || !hasMark(c) ? "" : "нет палитры"]
+          .filter(Boolean)
+          .join(", ")
         label(notes, sx, sy + 25, "#e8b46a")
       },
     })
@@ -223,8 +249,12 @@ function resize(): void {
   canvas.width = canvas.clientWidth
   canvas.height = canvas.clientHeight
   const spots = placeStand(stand.buildings, stand.characters)
-  view.camX = Math.round(canvas.width / 2 - mapOf() * 16 * view.zoom)
-  view.camY = Math.round(canvas.height / 2 - spots.map * 8 * view.zoom * 0.8)
+  const all = standBounds(spots, stand.buildings) // Everything placed, rings included.
+  const cx = (all.x0 + all.x1) / 2
+  const cy = (all.y0 + all.y1) / 2
+  const [u, v] = projectStand(cx, cy)
+  view.camX = Math.round(canvas.width / 2 - u * view.zoom)
+  view.camY = Math.round(canvas.height / 2 - v * view.zoom)
 }
 
 /** The data of the stand, fetched anew every second and a half; a change rebuilds the page in place. */
