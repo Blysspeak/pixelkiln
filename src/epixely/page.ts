@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url"
 import { bundleGalleryClient } from "../gallery/client-bundle.ts"
 import type { Catalog } from "./catalog.ts"
 import type { CharacterData } from "./character.ts"
+import type { NatureData } from "./nature.ts"
 import type { IsoScene } from "./scene.ts"
 import type { StandData } from "./stand.ts"
 
@@ -19,6 +20,7 @@ export const CLIENT_PAGES = {
   iso: { css: "iso.css", js: "iso.js", entry: "main.ts" },
   stand: { css: "iso.css", js: "stand.js", entry: "stand.ts" },
   character: { css: "iso.css", js: "character.js", entry: "character.ts" },
+  nature: { css: "iso.css", js: "nature.js", entry: "nature.ts" },
   catalog: { css: "catalog.css", js: "catalog.js", entry: "catalog.ts" },
 } as const
 const loaded = new Map<string, { css: string; js: string }>()
@@ -119,6 +121,29 @@ export function renderCharacterPage(data: CharacterData, nonce: string): string 
     <ul id="files"></ul>
   </aside>
 </div>`, `const ONE = ${embed(data)};`)
+}
+
+export function renderNaturePage(data: NatureData, nonce: string): string {
+  return documentOf("nature", `${data.kinds[0]?.name ?? "природа"} | природа`, nonce, `<header>
+  <a href="/cast">← Каталог</a>
+  <a href="/iso">Изометрия</a>
+  <a href="/stand">Стенд</a>
+  <a href="/">Галерея</a>
+  <h1>Природа</h1>
+  <div class="group"><span>вид</span><div class="seg" id="kinds"></div></div>
+  <div class="group"><span>предметов</span><input id="count" type="range" min="1" max="120" value="24"><span id="many">24</span></div>
+  <label class="check"><input id="mirror" type="checkbox" checked> зеркало</label>
+  <div class="group"><span>приближение</span><div class="seg" id="zoom"></div></div>
+  <div class="decide">
+    <button id="accept" type="button" class="ok">Принять</button>
+    <button id="redo" type="button" class="bad">Переделать</button>
+    <input id="why" type="text" maxlength="200" placeholder="замечание — что переделать">
+    <span id="word"></span>
+  </div>
+  <div class="hint">Чем засеивается карта: каждый вид одной породы и в одной палитре, разбросан по земле игры; рабочий и копейщик — для масштаба. Правая кнопка — тащить землю, колесо — приближение.</div>
+</header>
+<canvas id="scene"></canvas>
+<div id="strip"></div>`, `const NATURE = ${embed(data)};`)
 }
 
 export function renderCatalogPage(catalog: Catalog, nonce: string): string {

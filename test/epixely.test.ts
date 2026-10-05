@@ -7,6 +7,8 @@ import { buildCatalog } from "../src/epixely/catalog.ts"
 import { buildCharacter } from "../src/epixely/character.ts"
 import { readDecisions, standingOf, versionOf, versionOfOutputs, writeDecision } from "../src/epixely/decisions.ts"
 import { GAME_DIRS, ignoredGroup, readSheetAccount, sheetFrames, UNUSED_DIRS } from "../src/epixely/sheetRules.ts"
+import { scatterOf } from "../src/epixely/natureLayout.ts"
+import { buildNature } from "../src/epixely/nature.ts"
 import { despots, setMarkWindow } from "../src/epixely/despots.ts"
 import { byPalette, parsePalette } from "../src/epixely/palette.ts"
 import { placeStand, standBounds } from "../src/epixely/client/standGround.ts"
@@ -460,6 +462,21 @@ describe("the rules of the game's sheet", () => {
     expect(sheetFrames("walk", "x.walk.east", f, [], null, { ...none, skip: { "x.walk.east": 1 }, cut: { "x.walk.east": 2 } })).toEqual(["b", "c"])
   })
 
+  it("applies the rules in the builder's order: the standing first frame, then skip, then cut", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "kiln-order-"))
+    const px = Buffer.alloc(4 * 4 * 4, 0x80)
+    const other = Buffer.from(px)
+    other[3] = 0xff
+    const still = path.join(dir, "x-south-east.png")
+    const stand = path.join(dir, "x.carry.south-east-frame-00.png")
+    await writeFile(still, encodeRgbaPng(4, 4, px))
+    await writeFile(stand, encodeRgbaPng(4, 4, px)) // The gait begins with the standing picture.
+    const account = { ...none, skip: { "x.carry.south-east": 1 } }
+    // The standing frame drops as a gait's first, then one more goes by the skip: [S, a, b] → [b].
+    expect(sheetFrames("carry", "x.carry.south-east", ["S", "a", "b"], [stand, path.join(dir, "n"), path.join(dir, "n")], still, account)).toEqual(["b"])
+    await rm(dir, { recursive: true, force: true })
+  })
+
   it("drops a gait's first frame only when it is the standing picture, pixel for pixel", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "kiln-gait-"))
     const px = Buffer.alloc(4 * 4 * 4, 0x80)
@@ -512,6 +529,49 @@ describe("the four turns of a unit on land", () => {
     expect(one!.data.unusedDirs).toEqual(UNUSED_DIRS) // The straight facings, drawn but unused.
     const walk = one!.data.rows.find((r) => r.name === "walk")
     expect(walk!.cells.east).toMatchObject({ frames: ["/media/w0", "/media/w1"], total: 3 }) // «2 из 3».
+    await rm(dir, { recursive: true, force: true })
+  })
+})
+
+describe("the meadow of the nature page", () => {
+  it("lays the same scatter out every time, and another count lays out another one", () => {
+    const a = scatterOf("tree", 24, 4, 38, true)
+    const b = scatterOf("tree", 24, 4, 38, true)
+    expect(a).toEqual(b) // The same kind and count: the same meadow.
+    expect(a).toHaveLength(24)
+    const c = scatterOf("tree", 60, 4, 38, true)
+    expect(c).toHaveLength(60)
+    expect(a[0]).not.toEqual(c[0]) // Another count: another meadow, not the same head of the list.
+    expect(a.map((s) => s.image).every((i) => i >= 0 && i < 4)).toBe(true)
+    const flat = scatterOf("tree", 8, 4, 38, false)
+    expect(flat.every((s) => !s.mirror)).toBe(true) // The mirror off: nothing flips.
+    const depth = (list: ReturnType<typeof scatterOf>) => list.every((s, i) => i === 0 || s.x + s.y >= list[i - 1]!.x + list[i - 1]!.y)
+    expect(depth(a)).toBe(true) // Deepest last, for drawing over.
+  })
+
+  it("digests a kind by its files: stable on a reread, moved by a change", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "kiln-nature-"))
+    const nodes = path.join(dir, "nodes", "tree")
+    await mkdir(nodes, { recursive: true })
+    const oak = (r: number, g: number) => encodeRgbaPng(2, 2, Buffer.from([r, g, 0x10, 0xff, r, g, 0x10, 0xff, 0, 0, 0, 0, 0, 0, 0, 0]))
+    await writeFile(path.join(nodes, "oak2.png"), oak(0x40, 0x80))
+    await writeFile(path.join(nodes, "oak3.png"), oak(0x40, 0x80))
+    const config = { data: path.join(dir, "nowhere"), art: dir, buildings: [], units: {}, mark: { hue: [295, 346] as [number, number], minSaturation: 0.55 } } as unknown as Parameters<typeof buildNature>[0]
+    const first = await buildNature(config, snapshotOf([]))
+    const again = await buildNature(config, snapshotOf([]))
+    const kind = first!.data.kinds[0]!
+    expect(kind.name).toBe("tree")
+    expect(kind.images.map((i) => i.file)).toEqual(["oak2.png", "oak3.png"])
+    expect(kind.images[0]).toMatchObject({ width: 2, height: 2, colors: ["#408010"] })
+    expect(again!.data.kinds[0]!.version).toBe(kind.version) // A reread moves nothing.
+    await writeFile(path.join(nodes, "oak3.png"), oak(0x50, 0x90))
+    const changed = await buildNature(config, snapshotOf([]))
+    expect(changed!.data.kinds[0]!.version).not.toBe(kind.version) // A changed file moves the version.
+    await writeFile(path.join(nodes, "oak2.png"), oak(0x40, 0x80))
+    await writeFile(path.join(nodes, "oak4.png"), Buffer.from([0x00])) // Not a picture: counted, not drawn.
+    const broken = await buildNature(config, snapshotOf([]))
+    expect(broken!.data.kinds[0]!.images.map((i) => i.file)).toEqual(["oak2.png", "oak3.png", "oak4.png"])
+    expect(broken!.data.kinds[0]!.images.find((i) => i.file === "oak4.png")).toMatchObject({ width: 0, colors: [] })
     await rm(dir, { recursive: true, force: true })
   })
 })
@@ -766,6 +826,9 @@ describe("the game's data and the pages served beside the gallery", () => {
       expect(await post("api/cast/worker/decision", JSON.stringify({ verdict: "maybe" }))).toBe(400)
       expect(await post("api/cast/worker/decision", "not json")).toBe(400)
       expect((await fetch(server.url + "api/cast/worker/decision")).status).toBe(405)
+      expect(await (await fetch(server.url + "nature")).text()).toContain("const NATURE = ")
+      expect((await (await fetch(server.url + "api/nature.json")).json()).kinds).toEqual([]) // No nodes in this project.
+      expect(await post("api/nature/tree/decision", JSON.stringify({ verdict: "accepted" }))).toBe(404)
       expect((await fetch(server.url + "iso/game/units-worker.png")).status).toBe(200)
       expect(await raw("/iso/game/../../secret.txt")).toBe(404)
       expect(await raw("/iso/game/..%2F..%2Fsecret.txt")).toBe(404)

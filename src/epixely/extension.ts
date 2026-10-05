@@ -1,14 +1,15 @@
 import { randomBytes } from "node:crypto"
 import { readFile } from "node:fs/promises"
-import type { ServerResponse } from "node:http"
+import type { IncomingMessage, ServerResponse } from "node:http"
 import { galleryContentSecurityPolicy } from "../gallery/page.ts"
 import type { GalleryExtension } from "../gallery/server.ts"
 import { buildCatalog, type GameUnitFacts } from "./catalog.ts"
 import { buildCharacter } from "./character.ts"
 import { loadEpixelyConfig } from "./config.ts"
 import { readDecisions, writeDecision, type Decision } from "./decisions.ts"
+import { buildNature } from "./nature.ts"
 import { readSheetAccount } from "./sheetRules.ts"
-import { renderCatalogPage, renderCharacterPage, renderIsoPage, renderStandPage } from "./page.ts"
+import { renderCatalogPage, renderCharacterPage, renderIsoPage, renderNaturePage, renderStandPage } from "./page.ts"
 import { buildIsoScene, GAME_ROUTE } from "./scene.ts"
 import { buildStand } from "./stand.ts"
 
@@ -38,9 +39,37 @@ export function createEpixelyExtension(manifestPath: string): GalleryExtension |
     })
     res.end(render(nonce))
   }
+  /** The posted word of the owner on a version, or why the body is not one. */
+  const wordBody = async (req: IncomingMessage): Promise<{ verdict: "accepted" | "redo"; note: string } | { bad: string }> => {
+    const body = await new Promise<Buffer>((resolve, reject) => {
+      const chunks: Buffer[] = []
+      req.on("data", (c) => chunks.push(c as Buffer))
+      req.on("end", () => resolve(Buffer.concat(chunks)))
+      req.on("error", reject)
+    })
+    let parsed: { verdict?: unknown; note?: unknown }
+    try {
+      parsed = JSON.parse(body.toString("utf8")) as { verdict?: unknown; note?: unknown }
+    } catch {
+      return { bad: "the body is not a decision" }
+    }
+    if (parsed.verdict !== "accepted" && parsed.verdict !== "redo") return { bad: "the verdict is either accepted or redo" }
+    return { verdict: parsed.verdict, note: String(parsed.note ?? "").slice(0, 2000) }
+  }
+  const takeWord = (req: IncomingMessage, res: ServerResponse, art: string, asset: string, version: string) =>
+    wordBody(req).then(async (word) => {
+      if ("bad" in word) {
+        res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" })
+        res.end(word.bad)
+        return
+      }
+      const decision: Decision = { asset, ...word, at: new Date().toISOString(), version }
+      await writeDecision(art, decision)
+      json(res, decision)
+    })
   return {
-    links: [{ href: "/cast", label: "Каталог" }, { href: "/iso", label: "Изометрия" }, { href: "/stand", label: "Стенд" }],
-    posts: [/^\/api\/cast\/[A-Za-z0-9_.-]+\/decision$/],
+    links: [{ href: "/cast", label: "Каталог" }, { href: "/iso", label: "Изометрия" }, { href: "/stand", label: "Стенд" }, { href: "/nature", label: "Природа" }],
+    posts: [/^\/api\/cast\/[A-Za-z0-9_.-]+\/decision$/, /^\/api\/nature\/[A-Za-z0-9_.-]+\/decision$/],
     async handle(req, res, url, gallery) {
       // One thing's own page, `/cast/worker`, and the owner's word on its
       // version, `POST /api/cast/worker/decision`: the specific routes before the bare ones.
@@ -68,36 +97,40 @@ export function createEpixelyExtension(manifestPath: string): GalleryExtension |
             res.end("the owner's word is posted, not read")
             return true
           }
-          const body = await new Promise<Buffer>((resolve, reject) => {
-            const chunks: Buffer[] = []
-            req.on("data", (c) => chunks.push(c as Buffer))
-            req.on("end", () => resolve(Buffer.concat(chunks)))
-            req.on("error", reject)
-          })
-          let parsed: { verdict?: unknown; note?: unknown }
-          try {
-            parsed = JSON.parse(body.toString("utf8")) as { verdict?: unknown; note?: unknown }
-          } catch {
-            res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" })
-            res.end("the body is not a decision")
-            return true
-          }
-          if (parsed.verdict !== "accepted" && parsed.verdict !== "redo") {
-            res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" })
-            res.end("the verdict is either accepted or redo")
-            return true
-          }
-          const decision: Decision = {
-            asset: built.data.name, verdict: parsed.verdict,
-            note: String(parsed.note ?? "").slice(0, 2000), at: new Date().toISOString(),
-            version: built.data.version,
-          }
-          await writeDecision(config.art, decision)
-          json(res, decision)
+          await takeWord(req, res, config.art, built.data.name, built.data.version)
           return true
         }
         if (url.pathname.startsWith("/api/")) json(res, built.data)
         else html(res, (nonce) => renderCharacterPage(built.data, nonce))
+        return true
+      }
+      // The nature the map is seeded with, `/nature`, and the owner's word on a kind of it.
+      const natureWord = /^\/api\/nature\/([A-Za-z0-9_.-]+)\/decision$/.exec(url.pathname)?.[1]
+      const nature = /^\/(?:api\/)?nature(?:\.json)?$/.test(url.pathname)
+      if (natureWord || nature) {
+        const config = loadEpixelyConfig(manifestPath)
+        if (!config) return false
+        const { snapshot } = await gallery.load()
+        const built = await buildNature(config, snapshot)
+        if (!built) return false
+        const kind = built.data.kinds.find((k) => k.name === natureWord)
+        if (natureWord) {
+          if (req.method !== "POST") {
+            res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8", Allow: "POST" })
+            res.end("the owner's word is posted, not read")
+            return true
+          }
+          if (!kind) {
+            res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" })
+            res.end("no such kind of the nature")
+            return true
+          }
+          await takeWord(req, res, config.art, kind.name, kind.version)
+          return true
+        }
+        files = new Map([...files, ...built.files])
+        if (url.pathname.startsWith("/api/")) json(res, built.data)
+        else html(res, (nonce) => renderNaturePage(built.data, nonce))
         return true
       }
       const page = /^\/(?:api\/)?(iso|cast|stand)(?:\.json)?$/.exec(url.pathname)?.[1]

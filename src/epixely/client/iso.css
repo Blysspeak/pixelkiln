@@ -54,3 +54,12 @@ label.check { display:flex; align-items:center; gap:6px; cursor:pointer; }
 #table details.old { margin-top:6px; }
 #table details.old summary { color:var(--dim); cursor:pointer; }
 #table details.old table { margin-top:4px; opacity:.8; }
+
+/* The nature page: the meadow, and the pictures of the kind in a row under it. */
+#scene { border-bottom:1px solid var(--line); }
+#strip { display:flex; gap:14px; overflow-x:auto; padding:10px 14px; background:var(--panel); }
+#strip .one { display:flex; flex-direction:column; gap:4px; align-items:center; flex:0 0 auto; }
+#strip img { image-rendering:pixelated; max-width:96px; max-height:96px; }
+#strip span { color:var(--dim); font-size:11px; white-space:nowrap; }
+#strip .own { color:#e8b46a; }
+input[type=range] { accent-color:var(--accent); }

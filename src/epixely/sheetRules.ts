@@ -96,9 +96,11 @@ function pixelsEqual(a: string, b: string): boolean {
 }
 
 /**
- * The frames of one loop that go into the sheet: `key` is the asset id the
- * rules name (`worker.walk.north-east`), `paths` the files of `frames` in
- * the same order, `stillPath` the standing picture of that direction.
+ * The frames of one loop that go into the sheet, in the builder's own order:
+ * a gait's standing first picture drops, then the skip from the start, then
+ * the cut from the end. `key` is the asset id the rules name
+ * (`worker.walk.north-east`), `paths` the files of `frames` in the same
+ * order, `stillPath` the standing picture of that direction.
  */
 export function sheetFrames(
   pose: string,
@@ -108,8 +110,9 @@ export function sheetFrames(
   stillPath: string | null,
   account: SheetAccount,
 ): string[] {
-  let from = Math.max(0, account.skip[key] ?? 0)
+  let from = 0
+  if (GAITS.has(pose) && frames.length > 1 && stillPath && paths[0] && pixelsEqual(paths[0]!, stillPath)) from = 1
+  from += Math.max(0, account.skip[key] ?? 0)
   const to = frames.length - Math.max(0, account.cut[key] ?? 0)
-  if (GAITS.has(pose) && to - from > 1 && stillPath && paths[from] && pixelsEqual(paths[from]!, stillPath)) from++
   return frames.slice(from, Math.max(0, to))
 }
