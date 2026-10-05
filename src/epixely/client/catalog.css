@@ -49,3 +49,8 @@ td .mark { position:absolute; right:1px; bottom:-1px; font-size:10px; color:#9fb
 
 .card header a.own { color:var(--dim); font-size:11px; text-decoration:none; }
 .card header a.own:hover { color:var(--accent); }
+
+.word { font-size:11px; padding:1px 7px; border:1px solid var(--line); white-space:nowrap; }
+.w-accepted { color:var(--ok); border-color:var(--ok); }
+.w-redo { color:var(--bad); border-color:var(--bad); }
+.w-wait { color:var(--dim); }

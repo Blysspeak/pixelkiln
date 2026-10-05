@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { buildCatalog } from "../src/epixely/catalog.ts"
 import { buildCharacter } from "../src/epixely/character.ts"
+import { readDecisions, standingOf, versionOf, versionOfOutputs, writeDecision } from "../src/epixely/decisions.ts"
 import { despots, setMarkWindow } from "../src/epixely/despots.ts"
 import { byPalette, parsePalette } from "../src/epixely/palette.ts"
 import { placeStand, standBounds } from "../src/epixely/client/standGround.ts"
@@ -406,6 +407,39 @@ describe("the palette of a character's reference", () => {
   })
 })
 
+describe("the owner's word on a version of the art", () => {
+  it("names a version by its files, in a stable order whatever the listing", () => {
+    const a = versionOf([{ name: "b.png", sha: "s1" }, { name: "a.png", sha: "s2" }])
+    const b = versionOf([{ name: "a.png", sha: "s2" }, { name: "b.png", sha: "s1" }])
+    const c = versionOf([{ name: "a.png", sha: "s2" }, { name: "b.png", sha: "s3" }])
+    expect(a).toBe(b)
+    expect(a).toMatch(/^[0-9a-f]{12}$/)
+    expect(a).not.toBe(c)
+    expect(versionOf([{ name: "x.png", sha: null }])).toBe(versionOf([])) // Nothing recorded: nothing to judge.
+  })
+
+  it("takes the paths of outputs by their basename, so both sides name one version", () => {
+    expect(versionOfOutputs([{ path: "units/worker/worker-south.png", sha256: "s1" }]))
+      .toBe(versionOf([{ name: "worker-south.png", sha: "s1" }]))
+  })
+
+  it("keeps the history and lets the last word about a version stand", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "kiln-word-"))
+    const none = await readDecisions(dir)
+    expect(none).toEqual([]) // No file yet: everything simply waits.
+    await writeDecision(dir, { asset: "worker", verdict: "redo", note: "руки", at: "2026-10-05T10:00:00Z", version: "aaa" })
+    await writeDecision(dir, { asset: "worker", verdict: "accepted", note: "", at: "2026-10-05T11:00:00Z", version: "aaa" })
+    await writeDecision(dir, { asset: "worker", verdict: "redo", note: "новая версия", at: "2026-10-05T12:00:00Z", version: "bbb" })
+    const read = await readDecisions(dir)
+    expect(read).toHaveLength(3) // Appends only: nothing is rewritten.
+    expect(read[1]).toMatchObject({ asset: "worker", verdict: "accepted", version: "aaa" })
+    expect(standingOf(read, "worker", "aaa")?.verdict).toBe("accepted")
+    expect(standingOf(read, "worker", "bbb")?.note).toBe("новая версия")
+    expect(standingOf(read, "worker", "ccc")).toBeNull()
+    await rm(dir, { recursive: true, force: true })
+  })
+})
+
 describe("the placing of the stand", () => {
   it("grows the ground with the count and keeps everything on it", () => {
     const buildings = Array.from({ length: 10 }, () => ({ width: 3, height: 3 }))
@@ -511,6 +545,15 @@ describe("the catalog", () => {
     expect(loopNameOf("walk", null)).toBe("walk")
   })
 
+  it("shows the owner's standing word on the card, version by version", () => {
+    const said = buildCatalog(snapshot, {}, game, [
+      { asset: "worker", verdict: "accepted", note: "", at: "2026-10-05T10:00:00Z", version: versionOfOutputs([]) },
+      { asset: "hunter", verdict: "redo", note: "поворот", at: "2026-10-05T10:00:00Z", version: "000000000000" },
+    ])
+    expect(said.cards.find((c) => c.name === "worker")!.decision).toBe("accepted")
+    expect(said.cards.find((c) => c.name === "hunter")!.decision).toBeNull() // The word was about another version.
+  })
+
   it("gives the scene each base with its loops", () => {
     const [worker, hunter] = sceneCharacters(snapshot, { units: { hunter: "worker" } }, new Set(["worker"]))
     expect(worker).toMatchObject({ key: "units/worker", unit: "worker" })
@@ -591,7 +634,7 @@ describe("the game's data and the pages served beside the gallery", () => {
       item({ key: "icons/icon_worker", styleId: "icons", assetId: "icon_worker", outputs: [output("", "/media/icon")] }),
     ])
     const game = new Map([["worker", { name: "Рабочий", animations: ["idle", "walk", "carry"] }]])
-    const built = buildCharacter(config, snap, "worker", game)!
+    const built = (await buildCharacter(config, snap, "worker", game))!
     expect(built.data).toMatchObject({ name: "worker", title: "Рабочий" })
     expect(built.data.grass?.meta.cellW).toBe(32)
     expect(built.data.character?.stills.south).toBe("/media/worker-south")
@@ -604,8 +647,10 @@ describe("the game's data and the pages served beside the gallery", () => {
     ])
     expect(built.data.files[0]).toMatchObject({ sha: ("sha0" + "0".repeat(60)).slice(0, 12), bytes: 100 })
     expect(built.data.files[4]).toMatchObject({ sha: ("w0" + "0".repeat(62)).slice(0, 12), bytes: 200 })
-    expect(buildCharacter(config, snap, "nobody", game)).toBeNull()
-    expect(buildCharacter(config, snap, "icon_worker", game)).toBeNull() // Not a character: no page of its own yet.
+    expect(await buildCharacter(config, snap, "nobody", game)).toBeNull()
+    const icon = (await buildCharacter(config, snap, "icon_worker", game))! // A thing that is not a character has a page too.
+    expect(icon.data.image).toBe("/media/icon")
+    expect(icon.data.character).toBeNull()
   })
 
   it("serves its pages and only the sheets the scene names", async () => {
@@ -636,6 +681,14 @@ describe("the game's data and the pages served beside the gallery", () => {
       expect(await (await fetch(server.url + "cast/worker")).text()).toContain("const ONE = ")
       expect(await (await fetch(server.url + "api/cast/worker.json")).json()).toMatchObject({ name: "worker", title: "Рабочий" })
       expect(await raw("/cast/nobody")).toBe(404)
+      const post = (target: string, body: string) =>
+        fetch(server.url + target, { method: "POST", headers: { "Content-Type": "application/json" }, body }).then((r) => r.status)
+      expect(await post("api/cast/worker/decision", JSON.stringify({ verdict: "accepted", note: "" }))).toBe(200)
+      expect((await (await fetch(server.url + "api/cast/worker.json")).json()).decision).toMatchObject({ verdict: "accepted" })
+      expect((await (await fetch(server.url + "api/cast.json")).json()).cards.find((c: { name: string }) => c.name === "worker").decision).toBe("accepted")
+      expect(await post("api/cast/worker/decision", JSON.stringify({ verdict: "maybe" }))).toBe(400)
+      expect(await post("api/cast/worker/decision", "not json")).toBe(400)
+      expect((await fetch(server.url + "api/cast/worker/decision")).status).toBe(405)
       expect((await fetch(server.url + "iso/game/units-worker.png")).status).toBe(200)
       expect(await raw("/iso/game/../../secret.txt")).toBe(404)
       expect(await raw("/iso/game/..%2F..%2Fsecret.txt")).toBe(404)

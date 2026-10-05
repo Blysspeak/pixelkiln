@@ -1,4 +1,5 @@
 import type { GalleryItem, GallerySnapshot } from "../gallery/snapshot.ts"
+import { standingOf, versionOfOutputs, type Decision } from "./decisions.ts"
 import { DIRS, drawnOrMirrored, isDir, type Dir } from "./facing.ts"
 import { loopNameOf } from "./scene.ts"
 
@@ -49,6 +50,8 @@ export interface CatalogCard {
   lacking: string[]
   /** Anything but a character: its one picture. */
   image: string | null
+  /** The owner's standing word on this very version of the art: accepted, sent back, or still waiting. */
+  decision: "accepted" | "redo" | null
 }
 
 export interface Catalog {
@@ -82,7 +85,12 @@ function withFlips(cells: Partial<Record<Dir, CatalogCell>>, dirs: Dir[]): void 
   }
 }
 
-export function buildCatalog(snapshot: GallerySnapshot, units: Record<string, string>, game: ReadonlyMap<string, GameUnitFacts>): Catalog {
+export function buildCatalog(
+  snapshot: GallerySnapshot,
+  units: Record<string, string>,
+  game: ReadonlyMap<string, GameUnitFacts>,
+  decisions: readonly Decision[] = [],
+): Catalog {
   const outDirs = new Map(snapshot.styles.map((s) => [s.id, s.outDir]))
   const cards = new Map<string, CatalogCard>()
   for (const item of snapshot.items) {
@@ -104,6 +112,7 @@ export function buildCatalog(snapshot: GallerySnapshot, units: Record<string, st
       rows: [],
       lacking: [],
       image: c ? null : (item.outputs.find((o) => o.url)?.url ?? null),
+      decision: null,
     }
     if (c) {
       const cells: Partial<Record<Dir, CatalogCell>> = {}
@@ -132,6 +141,16 @@ export function buildCatalog(snapshot: GallerySnapshot, units: Record<string, st
       key: item.key,
     }
   }
+  // The word that stands: a version is everything the asset wrote, its base
+  // and its loops together, the way the thing's own page names it.
+  const outsOf = new Map<string, { path?: string | null; sha256?: string | null }[]>()
+  for (const item of snapshot.items) {
+    const card = cards.get(item.character?.parentKey ?? item.key)
+    if (!card) continue
+    const list = outsOf.get(card.key) ?? []
+    list.push(...item.outputs.filter((o) => o.url))
+    outsOf.set(card.key, list)
+  }
   for (const card of cards.values()) {
     if (card.group !== "characters") continue
     for (const row of card.rows.slice(1)) withFlips(row.cells, card.dirs)
@@ -139,6 +158,9 @@ export function buildCatalog(snapshot: GallerySnapshot, units: Record<string, st
     const covered = new Set(card.rows.map((r) => r.name))
     // Standing is the rotations themselves; every other animation of the unit wants a loop.
     card.lacking = (facts?.animations ?? []).filter((a) => a !== "idle" && !covered.has(a))
+  }
+  for (const card of cards.values()) {
+    card.decision = standingOf(decisions, card.name, versionOfOutputs(outsOf.get(card.key) ?? []))?.verdict ?? null
   }
   const order = (c: CatalogCard) => GROUPS.indexOf(c.group)
   return {

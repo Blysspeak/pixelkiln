@@ -6,6 +6,7 @@ import type { GalleryExtension } from "../gallery/server.ts"
 import { buildCatalog, type GameUnitFacts } from "./catalog.ts"
 import { buildCharacter } from "./character.ts"
 import { loadEpixelyConfig } from "./config.ts"
+import { readDecisions, writeDecision, type Decision } from "./decisions.ts"
 import { renderCatalogPage, renderCharacterPage, renderIsoPage, renderStandPage } from "./page.ts"
 import { buildIsoScene, GAME_ROUTE } from "./scene.ts"
 import { buildStand } from "./stand.ts"
@@ -38,10 +39,14 @@ export function createEpixelyExtension(manifestPath: string): GalleryExtension |
   }
   return {
     links: [{ href: "/cast", label: "Каталог" }, { href: "/iso", label: "Изометрия" }, { href: "/stand", label: "Стенд" }],
+    posts: [/^\/api\/cast\/[A-Za-z0-9_.-]+\/decision$/],
     async handle(req, res, url, gallery) {
-      // One character's own page, `/cast/worker`: the specific route before the bare ones.
+      // One thing's own page, `/cast/worker`, and the owner's word on its
+      // version, `POST /api/cast/worker/decision`: the specific routes before the bare ones.
       const one = /^\/(?:api\/)?cast\/([A-Za-z0-9_.-]+?)(?:\.json)?$/.exec(url.pathname)?.[1]
-      if (one) {
+      const decide = /^\/api\/cast\/([A-Za-z0-9_.-]+)\/decision$/.exec(url.pathname)?.[1]
+      const who = one ?? decide
+      if (who) {
         const config = loadEpixelyConfig(manifestPath)
         if (!config) return false
         const { snapshot } = await gallery.load()
@@ -49,13 +54,47 @@ export function createEpixelyExtension(manifestPath: string): GalleryExtension |
         const game = new Map<string, GameUnitFacts>(
           build.scene.units.map((u) => [u.id, { name: u.name, animations: u.sheet.meta.anims.map((a) => a.name) }]),
         )
-        const built = buildCharacter(config, snapshot, one, game)
+        const built = await buildCharacter(config, snapshot, who, game)
         if (!built) {
           res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" })
-          res.end("no such character of the project")
+          res.end("no such thing of the project")
           return true
         }
-        files = build.files // The scene's sheets stay servable: the character page names them too.
+        files = build.files // The scene's sheets stay servable: the page names them too.
+        if (decide) {
+          if (req.method !== "POST") {
+            res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8", Allow: "POST" })
+            res.end("the owner's word is posted, not read")
+            return true
+          }
+          const body = await new Promise<Buffer>((resolve, reject) => {
+            const chunks: Buffer[] = []
+            req.on("data", (c) => chunks.push(c as Buffer))
+            req.on("end", () => resolve(Buffer.concat(chunks)))
+            req.on("error", reject)
+          })
+          let parsed: { verdict?: unknown; note?: unknown }
+          try {
+            parsed = JSON.parse(body.toString("utf8")) as { verdict?: unknown; note?: unknown }
+          } catch {
+            res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" })
+            res.end("the body is not a decision")
+            return true
+          }
+          if (parsed.verdict !== "accepted" && parsed.verdict !== "redo") {
+            res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" })
+            res.end("the verdict is either accepted or redo")
+            return true
+          }
+          const decision: Decision = {
+            asset: built.data.name, verdict: parsed.verdict,
+            note: String(parsed.note ?? "").slice(0, 2000), at: new Date().toISOString(),
+            version: built.data.version,
+          }
+          await writeDecision(config.art, decision)
+          json(res, decision)
+          return true
+        }
         if (url.pathname.startsWith("/api/")) json(res, built.data)
         else html(res, (nonce) => renderCharacterPage(built.data, nonce))
         return true
@@ -84,7 +123,7 @@ export function createEpixelyExtension(manifestPath: string): GalleryExtension |
         const game = new Map<string, GameUnitFacts>(
           build.scene.units.map((u) => [u.id, { name: u.name, animations: u.sheet.meta.anims.map((a) => a.name) }]),
         )
-        const catalog = buildCatalog(snapshot, config.units, game)
+        const catalog = buildCatalog(snapshot, config.units, game, await readDecisions(config.art))
         if (asJson) json(res, catalog)
         else html(res, (nonce) => renderCatalogPage(catalog, nonce))
         return true

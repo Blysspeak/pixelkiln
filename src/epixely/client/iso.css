@@ -40,3 +40,12 @@ label.check { display:flex; align-items:center; gap:6px; cursor:pointer; }
 #files li { display:flex; gap:12px; }
 #files .sha, #files .bytes { color:var(--dim); white-space:nowrap; }
 #files .name { overflow-wrap:anywhere; }
+
+/* The owner's word on this version of the art. */
+.decide { display:flex; gap:6px; align-items:center; margin:0 0 10px; flex-wrap:wrap; }
+.decide input { font:inherit; color:var(--text); background:transparent; border:1px solid var(--line); padding:3px 8px; flex:1; min-width:140px; }
+.decide button.ok { color:#9bd66a; }
+.decide button.bad { color:#ed4b40; }
+#word { color:var(--dim); }
+#word.ok { color:#9bd66a; }
+#word.bad { color:#ed4b40; }

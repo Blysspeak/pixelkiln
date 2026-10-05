@@ -108,6 +108,12 @@ export function renderCharacterPage(data: CharacterData, nonce: string): string 
 <div class="one">
   <canvas id="scene"></canvas>
   <aside>
+    <div class="decide">
+      <button id="accept" type="button" class="ok">Принять</button>
+      <button id="redo" type="button" class="bad">Переделать</button>
+      <input id="why" type="text" maxlength="200" placeholder="замечание — что переделать">
+      <span id="word"></span>
+    </div>
     <p id="note"></p>
     <div id="table"></div>
     <ul id="files"></ul>

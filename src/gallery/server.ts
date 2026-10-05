@@ -72,6 +72,8 @@ export interface GalleryServerOptions {
  */
 export interface GalleryExtension {
   links: { href: string; label: string }[]
+  /** The POST paths the extension answers; the gallery is read-only otherwise. */
+  posts?: RegExp[]
   /** Answers the request and returns true, or returns false when the path is not its own. */
   handle(req: IncomingMessage, res: ServerResponse, url: URL, gallery: { load: () => Promise<GalleryBuild> }): Promise<boolean>
 }
@@ -298,6 +300,9 @@ export async function serveGallery(opts: GalleryServerOptions): Promise<GalleryS
         }
         return
       }
+    }
+    if (req.method === "POST" && opts.extension?.posts?.some((p) => p.test(url.pathname))) {
+      if (await opts.extension.handle(req, res, url, { load })) return
     }
     if (req.method !== "GET" && req.method !== "HEAD") return fail(405, "the gallery is read-only")
     if (url.pathname === "/api/skeleton") {

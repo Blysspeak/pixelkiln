@@ -27,6 +27,9 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text 
 }
 const stateOf = (s: string) => STATE_TITLE[s] ?? s
 const recordUrl = (key: string) => "/#" + key
+/** The owner's word on this very version of the art, as a chip. */
+const wordChip = (card: CatalogCard) =>
+  el("span", "word w-" + (card.decision ?? "wait"), card.decision === "accepted" ? "утверждён" : card.decision === "redo" ? "на переделку" : "ждёт")
 
 /** The loops of the card under the pointer: each picture with its frames, stepped by one clock. */
 let playing: { img: HTMLImageElement; frames: string[]; fps: number }[] = []
@@ -84,7 +87,7 @@ function characterCard(card: CatalogCard): HTMLElement {
   own.title = "Страница персонажа: живой просмотр на земле, таблица направлений, файлы"
   head.append(own)
   if (card.title) head.append(el("span", "title", card.title))
-  head.append(el("span", "grow"), el("span", "state s-" + card.state, stateOf(card.state)))
+  head.append(el("span", "grow"), wordChip(card), el("span", "state s-" + card.state, stateOf(card.state)))
   node.append(head)
   if (card.rows.length === 0 || card.dirs.length === 0) {
     node.append(el("p", "empty", card.reason ?? "ещё не сгенерирован"))
@@ -132,7 +135,7 @@ function tile(card: CatalogCard): HTMLElement {
     img.alt = card.name
     frame.append(img)
   } else frame.textContent = "нет рисунка"
-  node.append(frame, el("span", "name", card.name), el("span", "state s-" + card.state, stateOf(card.state)))
+  node.append(frame, el("span", "name", card.name), wordChip(card), el("span", "state s-" + card.state, stateOf(card.state)))
   return node
 }
 

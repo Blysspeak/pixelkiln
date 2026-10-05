@@ -87,7 +87,14 @@ function draw(): void {
   const step = stepNow()
   ground ??= paintStandGround(data.grass, spots)
   if (ground) ctx.drawImage(ground, view.camX, view.camY, ground.width * view.zoom, ground.height * view.zoom)
-  if (!step || !data.character) return
+  if (!step) {
+    // Anything but a character: its one picture, large, on the same ground.
+    const image = data.image ? tinted(data.image, view.color) : undefined
+    if (image) blit(ctx, { image, sx: 0, sy: 0, w: image.width, h: image.height, footX: image.width / 2, footY: image.height, flip: false, pixel: 1 }, canvas.width / 2, canvas.height / 2, view.zoom)
+    $("note").textContent = data.title ? `${data.title}` : ""
+    return
+  }
+  if (!data.character) return
   const [u, v] = projectStand(spots.map / 2, spots.map / 2)
   const x = view.camX + u * view.zoom
   const y = view.camY + v * view.zoom
@@ -116,7 +123,7 @@ function table(): void {
   for (const d of data.dirs) top.append(Object.assign(document.createElement("th"), { textContent: DIR_LABEL[d] }))
   table.append(top)
   for (const row of data.rows) fillRow(table, row)
-  $("table").replaceChildren(table)
+  $("table").replaceChildren(data.rows.length > 0 ? table : document.createElement("span"))
   $("title").textContent = [data.title, data.width && data.height ? `${data.width}×${data.height}` : null].filter(Boolean).join(" · ")
   $("files").replaceChildren(...data.files.map((f) => {
     const li = document.createElement("li")
@@ -233,6 +240,29 @@ function populate(): void {
   if (data.character) registerPalette(urlsOf(data.character), data.character.palette ?? null)
 }
 
+/** The owner's standing word, as the page says it. */
+function word(): void {
+  const host = $("word")
+  const d = data.decision
+  host.className = d ? (d.verdict === "accepted" ? "ok" : "bad") : ""
+  host.textContent = !d
+    ? "ждёт решения"
+    : `${d.verdict === "accepted" ? "утверждено" : "на переделку"}${d.note ? `: ${d.note}` : ""} · ${d.at.slice(0, 16).replace("T", " ")}`
+}
+
+async function decide(verdict: "accepted" | "redo"): Promise<void> {
+  const note = ($("why") as HTMLInputElement).value.trim()
+  const got = await fetch(`/api/cast/${encodeURIComponent(data.name)}/decision`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ verdict, note }),
+  })
+  if (!got.ok) return
+  const d = (await got.json()) as { verdict: "accepted" | "redo"; note: string; at: string }
+  data.decision = d
+  word()
+}
+
 /** The page's data, fetched anew every second and a half; a change rebuilds the page in place. */
 async function watch(): Promise<void> {
   let before: string | null = null
@@ -254,6 +284,7 @@ async function watch(): Promise<void> {
       ground = null
       populate()
       table()
+      word()
       resize()
     } catch {
       // The server is between restarts; the next round will tell.
@@ -267,6 +298,9 @@ controls()
 pointer()
 populate()
 table()
+word()
+$("accept").onclick = () => void decide("accepted")
+$("redo").onclick = () => void decide("redo")
 whenLoaded(() => {})
 requestAnimationFrame(function tick() {
   draw()
