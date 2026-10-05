@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { bundleGalleryClient } from "../gallery/client-bundle.ts"
 import type { Catalog } from "./catalog.ts"
+import type { CharacterData } from "./character.ts"
 import type { IsoScene } from "./scene.ts"
 import type { StandData } from "./stand.ts"
 
@@ -17,6 +18,7 @@ const CLIENT_DIR = new URL("./client/", import.meta.url)
 export const CLIENT_PAGES = {
   iso: { css: "iso.css", js: "iso.js", entry: "main.ts" },
   stand: { css: "iso.css", js: "stand.js", entry: "stand.ts" },
+  character: { css: "iso.css", js: "character.js", entry: "character.ts" },
   catalog: { css: "catalog.css", js: "catalog.js", entry: "catalog.ts" },
 } as const
 const loaded = new Map<string, { css: string; js: string }>()
@@ -89,6 +91,28 @@ export function renderStandPage(stand: StandData, project: string, nonce: string
   <div id="problems" hidden></div>
 </header>
 <canvas id="scene"></canvas>`, `const STAND = ${embed(stand)};`)
+}
+
+export function renderCharacterPage(data: CharacterData, nonce: string): string {
+  return documentOf("character", `${data.name} | персонаж`, nonce, `<header>
+  <a href="/cast">← Каталог</a>
+  <a href="/iso">Изометрия</a>
+  <a href="/stand">Стенд</a>
+  <a href="/">Галерея</a>
+  <h1>${escapeHtml(data.name)}</h1>
+  <span id="title"></span>
+  <div class="group"><span>приближение</span><div class="seg" id="zoom"></div></div>
+  <div class="group"><span>цвет игрока</span><div class="seg" id="color"></div></div>
+  <div class="hint">Персонаж поворачивается по своим направлениям и проигрывает каждый цикл; клетка таблицы переводит к тому же месту. Правая кнопка — тащить землю, колесо — приближение.</div>
+</header>
+<div class="one">
+  <canvas id="scene"></canvas>
+  <aside>
+    <p id="note"></p>
+    <div id="table"></div>
+    <ul id="files"></ul>
+  </aside>
+</div>`, `const ONE = ${embed(data)};`)
 }
 
 export function renderCatalogPage(catalog: Catalog, nonce: string): string {

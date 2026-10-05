@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { buildCatalog } from "../src/epixely/catalog.ts"
+import { buildCharacter } from "../src/epixely/character.ts"
 import { despots, setMarkWindow } from "../src/epixely/despots.ts"
 import { byPalette, parsePalette } from "../src/epixely/palette.ts"
 import { placeStand, standBounds } from "../src/epixely/client/standGround.ts"
@@ -574,6 +575,39 @@ describe("the game's data and the pages served beside the gallery", () => {
     expect([...files.keys()].sort()).toEqual(["iso-buildings-storehouse.png", "iso-terrain-grass.png", "units-worker.png"])
   })
 
+  it("builds one character's own page from its card, its figure and its folder", async () => {
+    await writeFile(path.join(dir, "art/epixely.json"), JSON.stringify({ game: "../game" }))
+    const config = loadEpixelyConfig(manifest)!
+    const snap = snapshotOf([
+      item({
+        key: "units/worker", styleId: "units", assetId: "worker",
+        character: { kind: "base", parentKey: null, directions: 4, direction: null },
+        outputs: FOUR.map((d, i) => ({ role: d, url: `/media/worker-${d}`, mediaType: "image/png", path: `units/worker/worker-${d}.png`, sha256: `sha${i}${"0".repeat(60)}`, bytes: 100 + i })),
+      }),
+      loop("worker.walk.east", "worker", "east", {
+        outputs: [0, 1].map((n) => ({ role: `frame-0${n}`, url: `/media/worker.walk.east-${n}`, mediaType: "image/png", path: `units/worker/worker.walk.east-frame-0${n}.png`, sha256: `w${n}${"0".repeat(62)}`, bytes: 200 + n })),
+      }),
+      base("hunter", FOUR),
+      item({ key: "icons/icon_worker", styleId: "icons", assetId: "icon_worker", outputs: [output("", "/media/icon")] }),
+    ])
+    const game = new Map([["worker", { name: "Рабочий", animations: ["idle", "walk", "carry"] }]])
+    const built = buildCharacter(config, snap, "worker", game)!
+    expect(built.data).toMatchObject({ name: "worker", title: "Рабочий" })
+    expect(built.data.grass?.meta.cellW).toBe(32)
+    expect(built.data.character?.stills.south).toBe("/media/worker-south")
+    expect(built.data.dirs).toEqual(FOUR)
+    expect(built.data.rows.map((r) => r.name)).toEqual(["rotations", "walk"])
+    expect(built.data.lacking).toEqual(["carry"])
+    expect(built.data.files.map((f) => f.name)).toEqual([
+      "worker-south.png", "worker-east.png", "worker-north.png", "worker-west.png",
+      "worker.walk.east-frame-00.png", "worker.walk.east-frame-01.png",
+    ])
+    expect(built.data.files[0]).toMatchObject({ sha: ("sha0" + "0".repeat(60)).slice(0, 12), bytes: 100 })
+    expect(built.data.files[4]).toMatchObject({ sha: ("w0" + "0".repeat(62)).slice(0, 12), bytes: 200 })
+    expect(buildCharacter(config, snap, "nobody", game)).toBeNull()
+    expect(buildCharacter(config, snap, "icon_worker", game)).toBeNull() // Not a character: no page of its own yet.
+  })
+
   it("serves its pages and only the sheets the scene names", async () => {
     await writeFile(path.join(dir, "art/epixely.json"), JSON.stringify({ game: "../game", buildings: ["storehouse"] }))
     const server = await serveGallery({
@@ -599,6 +633,9 @@ describe("the game's data and the pages served beside the gallery", () => {
       expect(await iso.text()).toContain("const SCENE = ")
       expect(await (await fetch(server.url + "cast")).text()).toContain("const CATALOG = ")
       expect((await (await fetch(server.url + "api/cast.json")).json()).cards).toMatchObject([{ name: "worker", title: "Рабочий", group: "characters" }])
+      expect(await (await fetch(server.url + "cast/worker")).text()).toContain("const ONE = ")
+      expect(await (await fetch(server.url + "api/cast/worker.json")).json()).toMatchObject({ name: "worker", title: "Рабочий" })
+      expect(await raw("/cast/nobody")).toBe(404)
       expect((await fetch(server.url + "iso/game/units-worker.png")).status).toBe(200)
       expect(await raw("/iso/game/../../secret.txt")).toBe(404)
       expect(await raw("/iso/game/..%2F..%2Fsecret.txt")).toBe(404)

@@ -4,8 +4,9 @@ import type { ServerResponse } from "node:http"
 import { galleryContentSecurityPolicy } from "../gallery/page.ts"
 import type { GalleryExtension } from "../gallery/server.ts"
 import { buildCatalog, type GameUnitFacts } from "./catalog.ts"
+import { buildCharacter } from "./character.ts"
 import { loadEpixelyConfig } from "./config.ts"
-import { renderCatalogPage, renderIsoPage, renderStandPage } from "./page.ts"
+import { renderCatalogPage, renderCharacterPage, renderIsoPage, renderStandPage } from "./page.ts"
 import { buildIsoScene, GAME_ROUTE } from "./scene.ts"
 import { buildStand } from "./stand.ts"
 
@@ -38,6 +39,27 @@ export function createEpixelyExtension(manifestPath: string): GalleryExtension |
   return {
     links: [{ href: "/cast", label: "Каталог" }, { href: "/iso", label: "Изометрия" }, { href: "/stand", label: "Стенд" }],
     async handle(req, res, url, gallery) {
+      // One character's own page, `/cast/worker`: the specific route before the bare ones.
+      const one = /^\/(?:api\/)?cast\/([A-Za-z0-9_.-]+?)(?:\.json)?$/.exec(url.pathname)?.[1]
+      if (one) {
+        const config = loadEpixelyConfig(manifestPath)
+        if (!config) return false
+        const { snapshot } = await gallery.load()
+        const build = buildIsoScene(config, snapshot)
+        const game = new Map<string, GameUnitFacts>(
+          build.scene.units.map((u) => [u.id, { name: u.name, animations: u.sheet.meta.anims.map((a) => a.name) }]),
+        )
+        const built = buildCharacter(config, snapshot, one, game)
+        if (!built) {
+          res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" })
+          res.end("no such character of the project")
+          return true
+        }
+        files = build.files // The scene's sheets stay servable: the character page names them too.
+        if (url.pathname.startsWith("/api/")) json(res, built.data)
+        else html(res, (nonce) => renderCharacterPage(built.data, nonce))
+        return true
+      }
       const page = /^\/(?:api\/)?(iso|cast|stand)(?:\.json)?$/.exec(url.pathname)?.[1]
       if (page) {
         // Read again each time: the settings and the game's data may have changed since the server started.

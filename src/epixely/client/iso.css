@@ -21,3 +21,22 @@ label.check { display:flex; align-items:center; gap:6px; cursor:pointer; }
 #scene { flex:1; min-height:0; width:100%; display:block; image-rendering:pixelated; cursor:crosshair; }
 .hint { color:var(--dim); flex-basis:100%; }
 #problems { color:#ed4b40; flex-basis:100%; }
+
+/* The character page: the live view beside its table and files. */
+.one { flex:1; min-height:0; display:flex; }
+.one > #scene { flex:1; min-width:0; width:auto; height:100%; }
+.one aside { width:44%; max-width:560px; overflow:auto; padding:10px 14px; border-left:1px solid var(--line); }
+#note { color:var(--dim); margin:0 0 8px; min-height:1.4em; }
+#table table { border-collapse:collapse; margin-bottom:4px; }
+#table th, #table td { border:1px solid var(--line); padding:2px 5px; text-align:center; font-weight:normal; }
+#table th.row { text-align:left; color:var(--dim); white-space:nowrap; }
+#table td { cursor:pointer; }
+#table td.none { color:var(--dim); cursor:default; }
+#table td.cur { border-color:var(--accent); }
+#table img { image-rendering:pixelated; vertical-align:middle; width:44px; height:44px; object-fit:contain; }
+#table img.flip { transform:scaleX(-1); }
+#table .mark { color:var(--accent); }
+#files { list-style:none; margin:10px 0 0; padding:0; }
+#files li { display:flex; gap:12px; }
+#files .sha, #files .bytes { color:var(--dim); white-space:nowrap; }
+#files .name { overflow-wrap:anywhere; }

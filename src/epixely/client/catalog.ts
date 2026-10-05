@@ -79,6 +79,10 @@ function characterCard(card: CatalogCard): HTMLElement {
   link.href = recordUrl(card.key)
   link.title = "Открыть запись в галерее: происхождение, генерация, правка"
   head.append(link)
+  const own = el("a", "own", "страница →")
+  own.href = "/cast/" + encodeURIComponent(card.name)
+  own.title = "Страница персонажа: живой просмотр на земле, таблица направлений, файлы"
+  head.append(own)
   if (card.title) head.append(el("span", "title", card.title))
   head.append(el("span", "grow"), el("span", "state s-" + card.state, stateOf(card.state)))
   node.append(head)
