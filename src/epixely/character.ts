@@ -4,6 +4,7 @@ import type { EpixelyConfig } from "./config.ts"
 import { readDecisions, standingOf, versionOfOutputs } from "./decisions.ts"
 import type { Dir } from "./facing.ts"
 import { sceneCharacters, sheetCollector, type GameSheet, type SceneCharacter } from "./scene.ts"
+import { GAME_DIRS, readSheetAccount, UNUSED_DIRS } from "./sheetRules.ts"
 
 /**
  * One thing of the project as a page of its own: a character's table of
@@ -25,7 +26,10 @@ export interface CharacterData {
   mark: { hue: [number, number]; minSaturation: number }
   grass: GameSheet | null
   character: SceneCharacter | null
+  /** The four ways the game turns a unit: two drawn diagonals and their mirrors. */
   dirs: Dir[]
+  /** The straight facings of the old poses in this folder: drawn, but the game does not use them. */
+  unusedDirs: Dir[]
   rows: CatalogRow[]
   lacking: string[]
   width: number | null
@@ -45,10 +49,12 @@ export async function buildCharacter(
   name: string,
   game: ReadonlyMap<string, GameUnitFacts>,
 ): Promise<{ data: CharacterData; files: Map<string, string> } | null> {
-  const card = buildCatalog(snapshot, config.units, game).cards.find((c) => c.name === name)
+  const card = buildCatalog(snapshot, config.units, game, [], readSheetAccount(config.art)).cards.find((c) => c.name === name)
   if (!card) return null
   const { required, files } = sheetCollector(config)
   const character = sceneCharacters(snapshot, config, new Set()).find((c) => c.name === name) ?? null
+  const drawn = (character ? Object.keys(character.stills) : []) as Dir[]
+  const unusedDirs = UNUSED_DIRS.filter((d) => drawn.includes(d))
   // Every file of its folder: the base's rotations and every loop's frames.
   const art: CharacterFile[] = []
   const outs: { path?: string | null; sha256?: string | null }[] = []
@@ -68,7 +74,7 @@ export async function buildCharacter(
   return {
     data: {
       name, title: card.title, mark: config.mark, grass: required("iso/terrain/grass"), character,
-      dirs: card.dirs, rows: card.rows, lacking: card.lacking, width: card.width, height: card.height,
+      dirs: GAME_DIRS, unusedDirs, rows: card.rows, lacking: card.lacking, width: card.width, height: card.height,
       files: art, image: card.image, version: versionOfOutputs(outs),
       decision: stands ? { verdict: stands.verdict, note: stands.note, at: stands.at } : null,
     },

@@ -4,6 +4,7 @@ import type { GallerySnapshot } from "../gallery/snapshot.ts"
 import type { EpixelyConfig } from "./config.ts"
 import { isDir, type Dir } from "./facing.ts"
 import { parsePalette, type Palette } from "./palette.ts"
+import { ignoredGroup, readSheetAccount, sheetFrames } from "./sheetRules.ts"
 import { parseIni, parseSheetIni, splitAnimName, type SheetMeta } from "./ini.ts"
 
 /**
@@ -188,12 +189,17 @@ function paletteOf(artDir: string | undefined, assetId: string): Palette | null 
 /** The project's character bases with their standing pictures and loops, from the gallery snapshot. */
 export function sceneCharacters(snapshot: GallerySnapshot, config: Pick<EpixelyConfig, "units" | "art">, gameUnits: ReadonlySet<string>): SceneCharacter[] {
   const artDir = config.art
+  const account = readSheetAccount(artDir)
   const characters = new Map<string, SceneCharacter>()
+  const stillPathOf = new Map<string, string>()
   for (const item of snapshot.items) {
     if (item.character?.kind !== "base" || item.project) continue
     const stills: Partial<Record<Dir, string>> = {}
     for (const out of item.outputs) {
-      if (out.url && out.role && isDir(out.role)) stills[out.role] = out.url
+      if (out.url && out.role && isDir(out.role)) {
+        stills[out.role] = out.url
+        stillPathOf.set(`${item.key}|${out.role}`, out.absolutePath)
+      }
     }
     if (Object.keys(stills).length === 0) continue
     const unit = config.units[item.assetId] ?? item.assetId
@@ -211,11 +217,16 @@ export function sceneCharacters(snapshot: GallerySnapshot, config: Pick<EpixelyC
   for (const item of snapshot.items) {
     const c = item.character
     if (c?.kind !== "animation" || !c.parentKey || !c.direction || !isDir(c.direction)) continue
+    if (ignoredGroup(item.objectId, account)) continue
     const parent = characters.get(c.parentKey)
-    const frames = item.outputs.filter((o) => o.url && o.mediaType === "image/png").map((o) => o.url!)
+    const framesOf = item.outputs.filter((o) => o.url && o.mediaType === "image/png")
+    const frames = framesOf.map((o) => o.url!)
     if (!parent || frames.length === 0) continue
-    const loop = (parent.loops[loopNameOf(item.assetId, c.direction)] ??= { fps: item.fps ?? 8, frames: {} })
-    loop.frames[c.direction] = frames
+    const pose = loopNameOf(item.assetId, c.direction)
+    const game = sheetFrames(pose, item.assetId, frames, framesOf.map((o) => o.absolutePath), stillPathOf.get(`${c.parentKey}|${c.direction}`) ?? null, account)
+    if (game.length === 0) continue
+    const loop = (parent.loops[pose] ??= { fps: item.fps ?? account.fps[pose] ?? 8, frames: {} })
+    loop.frames[c.direction] = game
   }
   return [...characters.values()]
 }

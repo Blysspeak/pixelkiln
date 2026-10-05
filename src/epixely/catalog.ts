@@ -2,6 +2,7 @@ import type { GalleryItem, GallerySnapshot } from "../gallery/snapshot.ts"
 import { standingOf, versionOfOutputs, type Decision } from "./decisions.ts"
 import { DIRS, drawnOrMirrored, isDir, type Dir } from "./facing.ts"
 import { loopNameOf } from "./scene.ts"
+import { ignoredGroup, readSheetAccount, sheetFrames, type SheetAccount } from "./sheetRules.ts"
 
 /**
  * The project as a catalog of things rather than of pictures: one card for
@@ -15,7 +16,7 @@ export type Group = (typeof GROUPS)[number]
 
 /** One direction of a row: what is drawn for it, or what stands in. */
 export interface CatalogCell {
-  /** The pictures, in order; one for a rotation. Empty: declared and not made yet, see `state`. */
+  /** The pictures that go into the game's sheet, in order; one for a rotation. Empty: declared and not made yet, see `state`. */
   frames: string[]
   /** `file`: a mirror asset, flipped into a file of its own. `drawn`: nothing is declared for this direction and the page flips its opposite. */
   mirror: "file" | "drawn" | null
@@ -23,6 +24,8 @@ export interface CatalogCell {
   state: string
   /** The gallery record of the asset behind the cell. */
   key: string
+  /** How many pictures the folder holds, when the sheet takes not all of them. */
+  total: number
 }
 
 export interface CatalogRow {
@@ -90,8 +93,10 @@ export function buildCatalog(
   units: Record<string, string>,
   game: ReadonlyMap<string, GameUnitFacts>,
   decisions: readonly Decision[] = [],
+  sheet: SheetAccount = readSheetAccount(undefined),
 ): Catalog {
   const outDirs = new Map(snapshot.styles.map((s) => [s.id, s.outDir]))
+  const stillPathOf = new Map<string, string>()
   const cards = new Map<string, CatalogCard>()
   for (const item of snapshot.items) {
     if (item.project) continue
@@ -117,7 +122,10 @@ export function buildCatalog(
     if (c) {
       const cells: Partial<Record<Dir, CatalogCell>> = {}
       for (const out of item.outputs) {
-        if (out.url && out.role && isDir(out.role)) cells[out.role] = { frames: [out.url], mirror: null, state: item.state, key: item.key }
+        if (out.url && out.role && isDir(out.role)) {
+          cells[out.role] = { frames: [out.url], mirror: null, state: item.state, key: item.key, total: 1 }
+          stillPathOf.set(`${item.key}|${out.role}`, out.absolutePath)
+        }
       }
       const drawn = Object.keys(cells) as Dir[]
       card.dirs = c.directions >= 8 || drawn.some((d) => d.includes("-")) ? [...DIRS] : FOUR
@@ -129,16 +137,21 @@ export function buildCatalog(
   for (const item of snapshot.items) {
     const c = item.character
     if (c?.kind !== "animation" || !c.parentKey || !c.direction || !isDir(c.direction)) continue
+    if (ignoredGroup(item.objectId, sheet)) continue
     const card = cards.get(c.parentKey)
     if (!card) continue
     const name = loopNameOf(item.assetId, c.direction)
+    const framesOf = item.outputs.filter((o) => o.url && o.mediaType === "image/png")
+    const frames = framesOf.map((o) => o.url!)
+    const game = sheetFrames(name, item.assetId, frames, framesOf.map((o) => o.absolutePath), stillPathOf.get(`${c.parentKey}|${c.direction}`) ?? null, sheet)
     let row = card.rows.find((r) => r.name === name)
-    if (!row) card.rows.push((row = { name, fps: item.fps ?? 8, cells: {} }))
+    if (!row) card.rows.push((row = { name, fps: item.fps ?? sheet.fps[name] ?? 8, cells: {} }))
     row.cells[c.direction] = {
-      frames: item.outputs.filter((o) => o.url && o.mediaType === "image/png").map((o) => o.url!),
+      frames: game,
       mirror: item.mirrorOfKey ? "file" : null,
       state: item.state,
       key: item.key,
+      total: frames.length,
     }
   }
   // The word that stands: a version is everything the asset wrote, its base

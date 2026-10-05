@@ -6,6 +6,7 @@ import path from "node:path"
 import { buildCatalog } from "../src/epixely/catalog.ts"
 import { buildCharacter } from "../src/epixely/character.ts"
 import { readDecisions, standingOf, versionOf, versionOfOutputs, writeDecision } from "../src/epixely/decisions.ts"
+import { GAME_DIRS, ignoredGroup, readSheetAccount, sheetFrames, UNUSED_DIRS } from "../src/epixely/sheetRules.ts"
 import { despots, setMarkWindow } from "../src/epixely/despots.ts"
 import { byPalette, parsePalette } from "../src/epixely/palette.ts"
 import { placeStand, standBounds } from "../src/epixely/client/standGround.ts"
@@ -440,6 +441,81 @@ describe("the owner's word on a version of the art", () => {
   })
 })
 
+describe("the rules of the game's sheet", () => {
+  const none = { ignore: [] as string[], cut: {}, skip: {}, fps: {} }
+
+  it("reads the account beside the manifest, empty when there is none", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "kiln-rules-"))
+    expect(readSheetAccount(dir)).toEqual(none)
+    await writeFile(path.join(dir, "account.json"), JSON.stringify({ ignore: ["g1"], cut: { "a.walk.east": 2 }, skip: { "a.build.east": 1 }, fps: { walk: 12 } }))
+    expect(readSheetAccount(dir)).toEqual({ ignore: ["g1"], cut: { "a.walk.east": 2 }, skip: { "a.build.east": 1 }, fps: { walk: 12 } })
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  it("skips from the start and cuts from the end", () => {
+    const f = ["a", "b", "c", "d", "e"]
+    expect(sheetFrames("walk", "x.walk.east", f, [], null, none)).toEqual(f)
+    expect(sheetFrames("walk", "x.walk.east", f, [], null, { ...none, skip: { "x.walk.east": 1 } })).toEqual(["b", "c", "d", "e"])
+    expect(sheetFrames("walk", "x.walk.east", f, [], null, { ...none, cut: { "x.walk.east": 2 } })).toEqual(["a", "b", "c"])
+    expect(sheetFrames("walk", "x.walk.east", f, [], null, { ...none, skip: { "x.walk.east": 1 }, cut: { "x.walk.east": 2 } })).toEqual(["b", "c"])
+  })
+
+  it("drops a gait's first frame only when it is the standing picture, pixel for pixel", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "kiln-gait-"))
+    const px = Buffer.alloc(4 * 4 * 4, 0x80)
+    const other = Buffer.from(px)
+    other[3] = 0xff
+    const still = path.join(dir, "x-south-east.png")
+    const frame0 = path.join(dir, "x.walk.south-east-frame-00.png")
+    const frame1 = path.join(dir, "x.walk.south-east-frame-01.png")
+    await writeFile(still, encodeRgbaPng(4, 4, px))
+    await writeFile(frame0, encodeRgbaPng(4, 4, px))
+    await writeFile(frame1, encodeRgbaPng(4, 4, other))
+    expect(sheetFrames("walk", "x.walk.south-east", ["u0", "u1"], [frame0, frame1], still, none)).toEqual(["u1"])
+    expect(sheetFrames("carry", "x.carry.south-east", ["u0", "u1"], [frame0, frame1], still, none)).toEqual(["u1"])
+    expect(sheetFrames("attack", "x.attack.south-east", ["u0", "u1"], [frame0, frame1], still, none)).toEqual(["u0", "u1"]) // Not a gait.
+    expect(sheetFrames("walk", "x.walk.north-east", ["u0", "u1"], [frame1, frame0], still, none)).toEqual(["u0", "u1"]) // The first differs.
+    // A frame on a bigger canvas is the standing picture: both center on the cell before the comparison.
+    const wide = path.join(dir, "x.carry.south-east-frame-00.png")
+    const padded = Buffer.alloc(6 * 6 * 4)
+    for (let y = 0; y < 4; y++) px.copy(padded, ((y + 1) * 6 + 1) * 4, y * 4 * 4, (y + 1) * 4 * 4) // The 4x4 picture in the middle of a 6x6 canvas.
+    await writeFile(wide, encodeRgbaPng(6, 6, padded))
+    expect(sheetFrames("carry", "x.carry.south-east", ["u0", "u1"], [wide, frame1], still, none)).toEqual(["u1"])
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  it("names the groups the project does not take by the id after the hash", () => {
+    const account = { ...none, ignore: ["8d8853d1-0000"] }
+    expect(ignoredGroup("base#8d8853d1-0000", account)).toBe(true)
+    expect(ignoredGroup("8d8853d1-0000", account)).toBe(true)
+    expect(ignoredGroup("base#other", account)).toBe(false)
+    expect(ignoredGroup(null, account)).toBe(false)
+  })
+})
+
+describe("the four turns of a unit on land", () => {
+  it("folds the loops by the sheet's rules and turns only the four ways the game does", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "kiln-turns-"))
+    await writeFile(path.join(dir, "account.json"), JSON.stringify({ ignore: ["grp-old"], cut: { "worker.walk.east": 1 }, fps: { walk: 10 } }))
+    const snap = snapshotOf([
+      base("worker", EIGHT),
+      loop("worker.walk.east", "worker", "east", { fps: null, outputs: [0, 1, 2].map((n) => output(`frame-0${n}`, `/media/w${n}`)) }),
+      loop("worker.hit.east", "worker", "east", { objectId: "base#grp-old", outputs: [output("frame-00", "/media/hit0")] }),
+    ])
+    const config = { data: path.join(dir, "nowhere"), art: dir, buildings: [], units: {}, mark: { hue: [295, 346] as [number, number], minSaturation: 0.55 } }
+    const characters = sceneCharacters(snap, config, new Set())
+    expect(Object.keys(characters[0]!.loops)).toEqual(["walk"]) // The ignored group is not taken.
+    expect(characters[0]!.loops.walk!.frames.east).toEqual(["/media/w0", "/media/w1"]) // Three drawn, two to the sheet.
+    expect(characters[0]!.loops.walk!.fps).toBe(10) // The account's rate stands in.
+    const one = await buildCharacter(config as unknown as Parameters<typeof buildCharacter>[0], snap, "worker", new Map())
+    expect(one!.data.dirs).toEqual(GAME_DIRS) // Two drawn diagonals and their mirrors.
+    expect(one!.data.unusedDirs).toEqual(UNUSED_DIRS) // The straight facings, drawn but unused.
+    const walk = one!.data.rows.find((r) => r.name === "walk")
+    expect(walk!.cells.east).toMatchObject({ frames: ["/media/w0", "/media/w1"], total: 3 }) // «2 из 3».
+    await rm(dir, { recursive: true, force: true })
+  })
+})
+
 describe("the placing of the stand", () => {
   it("grows the ground with the count and keeps everything on it", () => {
     const buildings = Array.from({ length: 10 }, () => ({ width: 3, height: 3 }))
@@ -638,7 +714,8 @@ describe("the game's data and the pages served beside the gallery", () => {
     expect(built.data).toMatchObject({ name: "worker", title: "Рабочий" })
     expect(built.data.grass?.meta.cellW).toBe(32)
     expect(built.data.character?.stills.south).toBe("/media/worker-south")
-    expect(built.data.dirs).toEqual(FOUR)
+    expect(built.data.dirs).toEqual(GAME_DIRS) // The page turns a unit the four ways the game does.
+    expect(built.data.unusedDirs).toEqual(FOUR)
     expect(built.data.rows.map((r) => r.name)).toEqual(["rotations", "walk"])
     expect(built.data.lacking).toEqual(["carry"])
     expect(built.data.files.map((f) => f.name)).toEqual([

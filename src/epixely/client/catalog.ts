@@ -71,6 +71,7 @@ function cellNode(cell: CatalogCell | undefined, row: CatalogRow, dir: Dir): HTM
     td.append(el("span", "mark", "⇋"))
   }
   td.title = what + (cell.frames.length > 1 ? `: ${cell.frames.length} кадр., ${row.fps} к/с` : "") +
+    (cell.total > cell.frames.length ? ` · в игру идут ${cell.frames.length} из ${cell.total}` : "") +
     (cell.mirror === "file" ? " · отражение (файл)" : cell.mirror === "drawn" ? " · отражение: своего рисунка нет" : "")
   return td
 }

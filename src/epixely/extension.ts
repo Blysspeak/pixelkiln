@@ -7,6 +7,7 @@ import { buildCatalog, type GameUnitFacts } from "./catalog.ts"
 import { buildCharacter } from "./character.ts"
 import { loadEpixelyConfig } from "./config.ts"
 import { readDecisions, writeDecision, type Decision } from "./decisions.ts"
+import { readSheetAccount } from "./sheetRules.ts"
 import { renderCatalogPage, renderCharacterPage, renderIsoPage, renderStandPage } from "./page.ts"
 import { buildIsoScene, GAME_ROUTE } from "./scene.ts"
 import { buildStand } from "./stand.ts"
@@ -123,7 +124,7 @@ export function createEpixelyExtension(manifestPath: string): GalleryExtension |
         const game = new Map<string, GameUnitFacts>(
           build.scene.units.map((u) => [u.id, { name: u.name, animations: u.sheet.meta.anims.map((a) => a.name) }]),
         )
-        const catalog = buildCatalog(snapshot, config.units, game, await readDecisions(config.art))
+        const catalog = buildCatalog(snapshot, config.units, game, await readDecisions(config.art), readSheetAccount(config.art))
         if (asJson) json(res, catalog)
         else html(res, (nonce) => renderCatalogPage(catalog, nonce))
         return true

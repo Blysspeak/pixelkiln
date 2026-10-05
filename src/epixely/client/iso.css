@@ -49,3 +49,8 @@ label.check { display:flex; align-items:center; gap:6px; cursor:pointer; }
 #word { color:var(--dim); }
 #word.ok { color:#9bd66a; }
 #word.bad { color:#ed4b40; }
+
+#table td .count { display:block; color:var(--dim); font-size:10px; }
+#table details.old { margin-top:6px; }
+#table details.old summary { color:var(--dim); cursor:pointer; }
+#table details.old table { margin-top:4px; opacity:.8; }

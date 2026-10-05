@@ -31,7 +31,11 @@ const view = {
 const DIR_LABEL: Record<Dir, string> = {
   south: "Ю", "south-east": "ЮВ", east: "В", "north-east": "СВ", north: "С", "north-west": "СЗ", west: "З", "south-west": "ЮЗ",
 }
-const LOOP_TITLE: Record<string, string> = { rotations: "стойки", walk: "ходьба", idle: "покой", attack: "удар", death: "падение" }
+const LOOP_TITLE: Record<string, string> = {
+  rotations: "стойки", walk: "ходьба", idle: "дыхание", attack: "удар", death: "падение",
+  carry: "перенос", build: "стройка", butcher: "разделка",
+  rest1: "покой 1", rest2: "покой 2", rest3: "покой 3", rest4: "покой 4",
+}
 const loopTitle = (n: string) => LOOP_TITLE[n] ?? n
 
 let data = ONE
@@ -117,13 +121,24 @@ function markTable(step: Step): void {
 
 function table(): void {
   cells.clear()
-  const table = document.createElement("table")
-  const top = document.createElement("tr")
-  top.append(document.createElement("th"))
-  for (const d of data.dirs) top.append(Object.assign(document.createElement("th"), { textContent: DIR_LABEL[d] }))
-  table.append(top)
-  for (const row of data.rows) fillRow(table, row)
-  $("table").replaceChildren(data.rows.length > 0 ? table : document.createElement("span"))
+  const main = document.createElement("table")
+  fillHead(main, data.dirs)
+  for (const row of data.rows) fillRow(main, row, data.dirs)
+  const host = $("table")
+  host.replaceChildren(data.rows.length > 0 ? main : document.createElement("span"))
+  if (data.unusedDirs.length > 0) {
+    // The straight facings of the old poses: drawn in the folder, but the game turns a unit only four ways.
+    const details = document.createElement("details")
+    details.className = "old"
+    const summary = document.createElement("summary")
+    summary.textContent = `старые направления (${data.unusedDirs.map((d) => DIR_LABEL[d]).join(", ")}) — игра их не использует`
+    details.append(summary)
+    const old = document.createElement("table")
+    fillHead(old, data.unusedDirs)
+    for (const row of data.rows) fillRow(old, row, data.unusedDirs)
+    details.append(old)
+    host.append(details)
+  }
   $("title").textContent = [data.title, data.width && data.height ? `${data.width}×${data.height}` : null].filter(Boolean).join(" · ")
   $("files").replaceChildren(...data.files.map((f) => {
     const li = document.createElement("li")
@@ -137,10 +152,17 @@ function table(): void {
   }))
 }
 
-function fillRow(table: HTMLTableElement, row: CatalogRow): void {
+function fillHead(table: HTMLTableElement, dirs: readonly Dir[]): void {
+  const top = document.createElement("tr")
+  top.append(document.createElement("th"))
+  for (const d of dirs) top.append(Object.assign(document.createElement("th"), { textContent: DIR_LABEL[d] }))
+  table.append(top)
+}
+
+function fillRow(table: HTMLTableElement, row: CatalogRow, dirs: readonly Dir[]): void {
   const tr = document.createElement("tr")
   tr.append(Object.assign(document.createElement("th"), { className: "row", textContent: loopTitle(row.name) }))
-  for (const d of data.dirs) {
+  for (const d of dirs) {
     const td = document.createElement("td")
     const cell = row.cells[d]
     const what = `${loopTitle(row.name)} · ${DIR_LABEL[d]}`
@@ -155,11 +177,13 @@ function fillRow(table: HTMLTableElement, row: CatalogRow): void {
       img.alt = what
       if (cell.mirror === "drawn") img.className = "flip"
       td.append(img)
+      if (cell.total > cell.frames.length) td.append(Object.assign(document.createElement("span"), { className: "count", textContent: `${cell.frames.length} из ${cell.total}` }))
       if (cell.mirror) {
         td.classList.add("mirror")
         td.append(Object.assign(document.createElement("span"), { className: "mark", textContent: "⇋" }))
       }
       td.title = what + (cell.frames.length > 1 ? `: ${cell.frames.length} кадр., ${row.fps} к/с` : "") +
+        (cell.total > cell.frames.length ? ` · в игру идут ${cell.frames.length} из ${cell.total}` : "") +
         (cell.mirror === "file" ? " · отражение (файл)" : cell.mirror === "drawn" ? " · отражение: своего рисунка нет" : "")
       td.onclick = () => {
         const at = steps.findIndex((s) => s.loop === row.name && s.dir === d)
@@ -168,7 +192,7 @@ function fillRow(table: HTMLTableElement, row: CatalogRow): void {
         draw()
       }
     }
-    cells.set(`${row.name}|${d}`, td)
+    if (dirs === data.dirs) cells.set(`${row.name}|${d}`, td)
     tr.append(td)
   }
   table.append(tr)
