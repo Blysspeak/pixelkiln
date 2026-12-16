@@ -43,7 +43,12 @@ export function placeStand(buildings: { width: number; height: number }[], chara
   return (placed = { spots, map })
 }
 
-/** The bounds of everything placed: every spot with its footprint or its ring. */
+/** A bare square of grass `map` tiles on a side, with nothing placed on it. */
+export function placeGround(map: number): Spots {
+  return (placed = { spots: [], map })
+}
+
+/** The bounds of everything placed:every spot with its footprint or its ring. */
 export function standBounds(spots: Spots, buildings: { width: number; height: number }[]): {
   x0: number
   y0: number
